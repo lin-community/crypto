@@ -1,5 +1,6 @@
 //! NIST FIPS 197 AES-128 / AES-192 / AES-256 block cipher, AES-CTR mode,
-//! and NIST SP 800-38D AES-GCM authenticated encryption (AEAD).
+//! and NIST SP 800-38D AES-GCM authenticated encryption (AEAD), including a
+//! reusable pre-expanded `AesGcmCipher` context for stateful record layers.
 
 // FIPS 197 Figure 7: AES S-box lookup table in static .rodata (zero runtime construction).
 const AES_SBOX: String = "c|w{\xF2ko\xC50\x01g+\xFE׫vʂ\xC9}\xFAYG\xF0\xADԢ\xAF\x9C\xA4r\xC0\xB7\xFD\x93&6?\xF7\xCC4\xA5\xE5\xF1q\xD81\x15\x04\xC7#\xC3\x18\x96\x05\x9A\x07\x12\x80\xE2\xEB'\xB2u\t\x83,\x1A\x1BnZ\xA0R;ֳ)\xE3/\x84S\xD1\0\xED \xFC\xB1[j˾9JLX\xCF\xD0\xEF\xAA\xFBCM3\x85E\xF9\x02\x7FP<\x9F\xA8Q\xA3@\x8F\x92\x9D8\xF5\xBC\xB6\xDA!\x10\xFF\xF3\xD2\xCD\x0C\x13\xEC_\x97D\x17ħ~=d]\x19s`\x81O\xDC\"*\x90\x88F\xEE\xB8\x14\xDE^\x0B\xDB\xE02:\nI\x06$\\\xC2Ӭb\x91\x95\xE4y\xE7\xC87m\x8D\xD5N\xA9lV\xF4\xEAez\xAE\x08\xBAx%.\x1C\xA6\xB4\xC6\xE8\xDDt\x1FK\xBD\x8B\x8Ap>\xB5fH\x03\xF6\x0Ea5W\xB9\x86\xC1\x1D\x9E\xE1\xF8\x98\x11iَ\x94\x9B\x1E\x87\xE9\xCEU(ߌ\xA1\x89\r\xBF\xE6BhA\x99-\x0F\xB0T\xBB\x16"
@@ -19,6 +20,13 @@ const AES_GCM_TAG_SIZE: I64 = 16
 
 // NIST SP 800-38D §6.3: GF(2^128) reduction polynomial R = 0xE1 || 0^120 (x^128 + x^7 + x^2 + x + 1)
 const GCM_REDUCTION_POLY: U64 = 0xE100000000000000 as U64
+
+// Reduction contributions when shifting a GF(2^128) element right by 4 bits (one nibble),
+// derived from 4 sequential shift-and-reduce steps of GCM_REDUCTION_POLY.
+const GCM_RED4_BIT0: U64 = 0x1c20000000000000 as U64
+const GCM_RED4_BIT1: U64 = 0x3840000000000000 as U64
+const GCM_RED4_BIT2: U64 = 0x7080000000000000 as U64
+const GCM_RED4_BIT3: U64 = 0xE100000000000000 as U64
 
 fun AesXtime(x: U8) -> U8 {
 	let v = x as U32
@@ -434,6 +442,115 @@ fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
 	Gf128{ hi: zHi; lo: zLo }
 }
 
+/// 4-bit table for multiplying by the fixed GHASH subkey `H` (16 precomputed `Shift^0..3(H)` combinations).
+struct GfTable {
+	hi: Array[U64, 16]
+	lo: Array[U64, 16]
+}
+
+fun Gf128Shift1(v: Gf128) -> Gf128 {
+	let lsb = v.lo & 1 as U64
+	let mask = 0 as U64 - lsb
+	Gf128{
+		hi: v.hi >> 1 ^ GCM_REDUCTION_POLY & mask
+		lo: v.lo >> 1 | v.hi << 63
+	}
+}
+
+fun Gf128Shift4(v: Gf128) -> Gf128 {
+	let lo = v.lo
+	let m0 = 0 as U64 - (lo & 1 as U64)
+	let m1 = 0 as U64 - (lo >> 1 & 1 as U64)
+	let m2 = 0 as U64 - (lo >> 2 & 1 as U64)
+	let m3 = 0 as U64 - (lo >> 3 & 1 as U64)
+	let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
+	Gf128{ hi: v.hi >> 4 ^ redHi; lo: v.lo >> 4 | v.hi << 60 }
+}
+
+/// Builds the 16-entry Shoup 4-bit table for fixed multiplier `h`.
+fun GfTableFromH(h: Gf128) -> GfTable {
+	let s1 = Gf128Shift1(h)
+	let s2 = Gf128Shift1(s1)
+	let s3 = Gf128Shift1(s2)
+	var th: Array[U64, 16] = Array.Zero()
+	var tl: Array[U64, 16] = Array.Zero()
+	var n: I64 = 0
+	for n < 16 {
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		if n & 8 != 0 {
+			hi = hi ^ h.hi
+			lo = lo ^ h.lo
+		}
+		if n & 4 != 0 {
+			hi = hi ^ s1.hi
+			lo = lo ^ s1.lo
+		}
+		if n & 2 != 0 {
+			hi = hi ^ s2.hi
+			lo = lo ^ s2.lo
+		}
+		if n & 1 != 0 {
+			hi = hi ^ s3.hi
+			lo = lo ^ s3.lo
+		}
+		th.Set(n, hi)
+		tl.Set(n, lo)
+		n += 1
+	}
+	GfTable{ hi: th; lo: tl }
+}
+
+/// Nibble-driven GHASH multiplication using a precomputed 4-bit table (32 nibble steps vs 128 bit steps).
+fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
+	var z = Gf128{ hi: 0 as U64; lo: 0 as U64 }
+	var k: I64 = 31
+	for k >= 0 {
+		z = Gf128Shift4(z)
+		let nib = if k < 16 { x.hi >> (60 - 4 * k) as U64 & 0xF as U64 } else { x.lo >> (124 - 4 * k) as U64 & 0xF as U64 }
+		let idx = nib as I64
+		z.hi = z.hi ^ t.hi[idx]
+		z.lo = z.lo ^ t.lo[idx]
+		k -= 1
+	}
+	z
+}
+
+fun GhashUpdateTable(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
+	var y = yIn
+	var off: I64 = 0
+	for off + 16 <= data.Len() {
+		let blk = Gf128FromBytes(data, off)
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, t)
+		off += 16
+	}
+	if off < data.Len() {
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		var i: I64 = 0
+		for off + i < data.Len() {
+			let b = data[off + i] as U64
+			if i < 8 {
+				hi = hi | b << (56 - i * 8) as U64
+			} else {
+				lo = lo | b << (120 - i * 8) as U64
+			}
+			i += 1
+		}
+		y = Gf128MulTable(Gf128{ hi: y.hi ^ hi; lo: y.lo ^ lo }, t)
+	}
+	y
+}
+
+fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
+	var y = Gf128{ hi: 0 as U64; lo: 0 as U64 }
+	y = GhashUpdateTable(y, t, aad)
+	y = GhashUpdateTable(y, t, ct)
+	let aadBits = aad.Len() as U64 * 8 as U64
+	let ctBits = ct.Len() as U64 * 8 as U64
+	Gf128MulTable(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, t)
+}
+
 fun GhashUpdateBytes(yIn: Gf128, h: Gf128, data: List[U8]) -> Gf128 {
 	var y = yIn
 	var off: I64 = 0
@@ -524,6 +641,89 @@ fun CheckAesGcmLengths(ptLen: I64, aadLen: I64) -> Unit ! String {
 		return .Err("aes-gcm: aad exceeds NIST SP 800-38D length limit")
 	}
 	.Ok(.())
+}
+
+/// Reusable AES-128/192/256-GCM AEAD context caching pre-expanded round keys and a 4-bit GHASH table.
+/// Suitable for stateful protocols such as the TLS 1.3 record layer, where the caller supplies the
+/// per-record nonce (e.g. `iv XOR seq`) and reuses the same key context across records.
+pub struct AesGcmCipher {
+	cipher: AesCipher
+	h: Gf128
+	table: GfTable
+}
+
+def AesGcmCipher {
+	/// Initializes an AES-128-GCM (16-byte key), AES-192-GCM (24-byte key), or AES-256-GCM (32-byte key) context.
+	pub fun New(key: List[U8]) -> AesGcmCipher ! String {
+		let cipher = try AesCipher.New(key)
+		let zeroBlock = ZeroBytes(16)
+		let h = Gf128FromState(cipher.EncryptState(zeroBlock, 0))
+		.Ok(AesGcmCipher{ cipher: cipher; h: h; table: GfTableFromH(h) })
+	}
+
+	fun Gctr(self, icb: List[U8], data: List[U8]) -> List[U8] {
+		let out = ZeroBytes(data.Len())
+		let ctr = SliceBytes(icb, 0, 16)
+		var off: I64 = 0
+		for off < data.Len() {
+			let ks = self.cipher.EncryptState(ctr, 0)
+			GcmInc32InPlace(ctr)
+			var i: I64 = 0
+			for i < 16 && off + i < data.Len() {
+				out.Set(off + i, data[off + i] ^ ks.b[i])
+				i += 1
+			}
+			off += 16
+		}
+		out
+	}
+
+	/// Encrypts and authenticates `plaintext`, returning `ciphertext || tag` (16-byte tag).
+	pub fun Seal(self, nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+		if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
+		try CheckAesGcmLengths(plaintext.Len(), aad.Len())
+		let j0 = GcmComputeJ0(self.h, nonce)
+		let ct = self.Gctr(GcmInc32Copy(j0), plaintext)
+		let s = Gf128ToBytes(GhashTable(self.table, aad, ct))
+		let ej0 = self.cipher.EncryptState(j0, 0)
+		let out = ZeroBytes(ct.Len() + 16)
+		var i: I64 = 0
+		for i < ct.Len() {
+			out.Set(i, ct[i])
+			i += 1
+		}
+		i = 0
+		for i < 16 {
+			out.Set(ct.Len() + i, s[i] ^ ej0.b[i])
+			i += 1
+		}
+		.Ok(out)
+	}
+
+	/// Verifies the 16-byte authentication tag in constant time and decrypts `ciphertextWithTag`.
+	pub fun Open(self, nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
+		if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
+		if ciphertextWithTag.Len() < 16 {
+			return .Err("aes-gcm: ciphertext shorter than 16-byte authentication tag")
+		}
+		let ctLen = ciphertextWithTag.Len() - 16
+		try CheckAesGcmLengths(ctLen, aad.Len())
+		let j0 = GcmComputeJ0(self.h, nonce)
+		let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
+		let tag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
+		let s = Gf128ToBytes(GhashTable(self.table, aad, ct))
+		let ej0 = self.cipher.EncryptState(j0, 0)
+		let expectedTag = ZeroBytes(16)
+		var i: I64 = 0
+		for i < 16 {
+			expectedTag.Set(i, s[i] ^ ej0.b[i])
+			i += 1
+		}
+		if !ConstantTimeEqual(tag, expectedTag) {
+			return .Err("aes-gcm: authentication tag verification failed")
+		}
+		.Ok(self.Gctr(GcmInc32Copy(j0), ct))
+	}
 }
 
 /// Encrypts and authenticates `plaintext` under AES-128/192/256-GCM (NIST SP 800-38D).

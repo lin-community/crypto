@@ -87,6 +87,9 @@ pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] !
 }
 
 /// An X25519 key pair consisting of a 32-byte private key and 32-byte public key.
+///
+/// The `privateKey`/`publicKey` fields remain `pub` for 0.1.x API compatibility; prefer the
+/// copying accessors `PrivateKey()`/`PublicKey()` and call `Zeroize()` when done with the key.
 pub struct X25519KeyPair {
 	pub privateKey: List[U8]
 	pub publicKey: List[U8]

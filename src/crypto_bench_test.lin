@@ -27,6 +27,21 @@ fun BenchSha256_64KB(b: ^testing.Bench) {
 }
 
 @Bench
+fun BenchSha384_64KB(b: ^testing.Bench) {
+	let data = BenchPayload(65536)
+	b.SetBytes(65536)
+	b.Iter(() => { b.Keep(Sha384(data)) })
+}
+
+@Bench
+fun BenchHmacSha384_1KB(b: ^testing.Bench) {
+	let key = BenchPayload(32)
+	let data = BenchPayload(1024)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(HmacSha384(key, data)) })
+}
+
+@Bench
 fun BenchAes256GcmSeal_1KB(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let nonce = BenchPayload(12)
@@ -34,6 +49,20 @@ fun BenchAes256GcmSeal_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(AesGcmSeal(key, nonce, pt, aad)) })
+}
+
+@Bench
+fun BenchAesGcmCipherSeal_1KB(b: ^testing.Bench) {
+	let key = BenchPayload(32)
+	let nonce = BenchPayload(12)
+	let pt = BenchPayload(1024)
+	let aad = BenchPayload(16)
+	let cipher = match AesGcmCipher.New(key) {
+		.Ok(c) => c
+		.Err(_) => return
+	}
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(cipher.Seal(nonce, pt, aad)) })
 }
 
 @Bench

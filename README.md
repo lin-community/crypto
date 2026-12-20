@@ -1,6 +1,6 @@
 # crypto
 
-Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaCha20-Poly1305**, **XChaCha20-Poly1305**, **X25519**, **Ed25519**, **SHA-256/512**, **HMAC**, **HKDF**, and **PBKDF2** with zero external dependencies and zero FFI (`[pure]`).
+Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaCha20-Poly1305**, **XChaCha20-Poly1305**, **X25519**, **Ed25519**, **SHA-256/384/512**, **HMAC**, **HKDF**, and **PBKDF2** with zero external dependencies and zero FFI (`[pure]`).
 
 ## Features & Standards
 
@@ -9,6 +9,7 @@ Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaC
   - `AesCipher` (`New`, `EncryptBlock`, `DecryptBlock`, `Rounds`, `KeySize`)
   - `AesCtrCrypt` (128-bit big-endian counter mode)
   - `AesGcmSeal` / `AesGcmOpen` with branchless constant-time GF(2^128) GHASH, arbitrary non-empty nonce lengths (12-byte fast path), and constant-time tag verification
+  - Reusable `AesGcmCipher` context (`New`, `Seal`, `Open`) with pre-expanded round keys and a 4-bit GHASH subkey table for stateful record layers (e.g. TLS 1.3)
 - **ChaCha20, Poly1305, ChaCha20-Poly1305 & XChaCha20-Poly1305 (RFC 8439 & draft-irtf-cfrg-xchacha)** — `src/chacha20.lin`
   - `ChaCha20Block`, `ChaCha20Xor`, `HChaCha20`
   - `Poly1305Mac` (overflow-free 5×26-bit limb constant-time reduction mod 2^130 − 5)
@@ -21,9 +22,10 @@ Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaC
   - `Ed25519KeyPairFromSeed`, `Ed25519GenerateKey`, `Ed25519Sign` (32-byte seed or 64-byte private key), and `Ed25519Verify` (strict canonical `S < L` and `y < p` checks preventing malleability)
 - **Hashes, MACs, KDFs & Utilities (FIPS 180-4, RFC 6234, RFC 2104, RFC 5869, RFC 8018)** — `src/kdf.lin`
   - `Sha256` / `Sha256Hex` / `Sha256String` / streaming `Sha256Hasher`
+  - `Sha384` / `Sha384Hex` / `Sha384String` / streaming `Sha384Hasher`
   - `Sha512` / `Sha512Hex` / `Sha512String` / streaming `Sha512Hasher`
-  - `HmacSha256` / `HmacSha512`
-  - `HkdfSha256Extract` / `HkdfSha256Expand` / `HkdfSha256` and `HkdfSha512Extract` / `HkdfSha512Expand` / `HkdfSha512`
+  - `HmacSha256` / `HmacSha384` (`HmacSha384Bytes`) / `HmacSha512`
+  - `HkdfSha256Extract` / `HkdfSha256Expand` / `HkdfSha256`, `HkdfSha384Extract` / `HkdfSha384Expand` / `HkdfSha384`, and `HkdfSha512Extract` / `HkdfSha512Expand` / `HkdfSha512`
   - `Pbkdf2HmacSha256`
   - `ConstantTimeEqual`, `StringToBytes`, `BytesToString`, `BytesToHex`, `HexToBytes`
 
@@ -33,7 +35,7 @@ Add `crypto` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/crypto" = "0.1.0"
+"lin-community/crypto" = "0.1.2"
 ```
 
 ## Quick Start
@@ -73,9 +75,10 @@ let derived = try crypto.HkdfSha256(sharedA, crypto.StringToBytes("salt"), crypt
 
 - **Nonce uniqueness**: Never reuse a `(key, nonce)` pair with `AesGcmSeal`, `AesCtrCrypt`, `ChaCha20Xor`, or `ChaCha20Poly1305Seal`. On platforms with OS CSPRNG support, prefer `AesGcmSealRandom` / `ChaCha20Poly1305SealRandom` / `XChaCha20Poly1305SealRandom` (paired with `*OpenRandom`) or `XChaCha20Poly1305Seal` with 192-bit random nonces.
 - **Key zeroization**: Sensitive scratch buffers inside HMAC, PBKDF2, ChaCha20-Poly1305, XChaCha20-Poly1305, X25519, and Ed25519 are overwritten with `Zeroize`; callers can also invoke `Zeroize(buf)` or `keyPair.Zeroize()` when done with key material.
+- **Key pair fields (0.1.x compatibility)**: `X25519KeyPair.privateKey` and `Ed25519KeyPair.seed`/`privateKey` remain `pub` fields so existing callers keep compiling; `PrivateKey()`/`Seed()`/`PublicKey()` return defensive copies, and callers should avoid retaining or printing raw key fields and call `Zeroize()` when finished.
 - **X25519 low-order points**: Use `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) when deriving shared secrets from untrusted peer public keys.
 - **Ed25519 strict verification**: `Ed25519Verify` and `Ed25519VerifyStrict` reject non-canonical `S >= L`, non-canonical `y >= 2^255 − 19`, non-canonical `-0` encodings, and all 8 small-order (torsion) points for both the public key and `R`, and check the exact group equation `[S]B == R + [k]A`.
-- **Input limits**: `HkdfSha256Expand`/`HkdfSha512Expand` require PRK lengths `>= HashLen` (RFC 5869 §2.3), `Pbkdf2HmacSha256` enforces `keyLen <= (2^32 - 1) * 32` (RFC 8018 §5.2), `ChaCha20Xor` rejects 32-bit block counter wraparound, and `AesGcmSeal`/`AesGcmOpen` enforce the NIST SP 800-38D `(2^32 - 2) * 16` byte plaintext limit.
+- **Input limits**: `HkdfSha256Expand`/`HkdfSha384Expand`/`HkdfSha512Expand` require PRK lengths `>= HashLen` (RFC 5869 §2.3), `Pbkdf2HmacSha256` enforces `keyLen <= (2^32 - 1) * 32` (RFC 8018 §5.2), `ChaCha20Xor` rejects 32-bit block counter wraparound, and `AesGcmSeal`/`AesGcmOpen` enforce the NIST SP 800-38D `(2^32 - 2) * 16` byte plaintext limit.
 - **Side-channel scope**: Tag verification (`ConstantTimeEqual`), GHASH multiplication, Poly1305 final reduction, the X25519 Montgomery ladder, and Ed25519 scalar multiplication / `ScReduceWords` avoid secret-dependent control flow. However, table-based AES S-box lookups and pure-Lin arithmetic are not formally audited against hardware microarchitectural side channels (cache timing or power analysis).
 
 ## Supported Targets
@@ -95,7 +98,7 @@ lin test --no-cache
 lin bench
 ```
 
-Tests cross-verify bit-for-bit against official test vectors from NIST FIPS 197, NIST SP 800-38A/D, RFC 8439, draft-irtf-cfrg-xchacha, RFC 7748, RFC 8032, RFC 6234, RFC 4231, RFC 5869, and RFC 8018.
+Tests cross-verify bit-for-bit against official test vectors from NIST FIPS 180-4 / FIPS 197, NIST SP 800-38A/D, RFC 8439, draft-irtf-cfrg-xchacha, RFC 7748, RFC 8032, RFC 6234, RFC 4231, RFC 5869, and RFC 8018.
 
 ## License
 

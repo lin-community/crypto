@@ -394,6 +394,9 @@ fun ClampEd25519Scalar(digestPrefix: List[U8]) -> List[U8] {
 }
 
 /// An RFC 8032 Ed25519 key pair containing the 32-byte `seed`, 32-byte `publicKey`, and 64-byte `privateKey` (`seed || publicKey`).
+///
+/// The `seed`/`privateKey` fields remain `pub` for 0.1.x API compatibility; prefer the copying
+/// accessors `Seed()`/`PrivateKey()` and call `Zeroize()` when done with the key.
 pub struct Ed25519KeyPair {
 	pub seed: List[U8]
 	pub publicKey: List[U8]
