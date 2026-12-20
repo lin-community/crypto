@@ -59,7 +59,7 @@ fun BenchAesGcmCipherSeal_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	let cipher = match AesGcmCipher.New(key) {
 		.Ok(c) => c
-		.Err(_) => return
+		.Err(e) => panic ("crypto bench: AesGcmCipher.New failed: " + e)
 	}
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(cipher.Seal(nonce, pt, aad)) })
