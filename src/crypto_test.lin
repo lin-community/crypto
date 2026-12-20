@@ -1,0 +1,654 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MustHex(t: ^testing.Test, hex: String) -> List[U8] {
+	match HexToBytes(hex) {
+		.Ok(bs) => bs
+		.Err(e) => {
+			t.Fail(e)
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun RepeatByte(b: U8, count: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < count {
+		out.Push(b)
+		i += 1
+	}
+	out
+}
+
+fun RangeBytes(start: I64, endExclusive: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i = start
+	for i < endExclusive {
+		out.Push((i & 0xFF) as U8)
+		i += 1
+	}
+	out
+}
+
+fun CloneBytes(src: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	for b in src {
+		out.Push(b)
+	}
+	out
+}
+
+fun FlipBit(src: List[U8], idx: I64, mask: U8) -> List[U8] {
+	let copy = CloneBytes(src)
+	copy.Set(idx, copy[idx] ^ mask)
+	copy
+}
+
+// ===========================================================================
+// 1. SHA-256, SHA-512, HMAC, HKDF, PBKDF2 & Helpers
+// ===========================================================================
+
+@Test
+fun TestSha256AndSha512VectorsAndStreaming(t: ^testing.Test) {
+	// FIPS 180-4 / RFC 6234 SHA-256
+	t.Equal(BytesToHex(Sha256String("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+	t.Equal(BytesToHex(Sha256String("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+	t.Equal(BytesToHex(Sha256String("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+	t.Equal(BytesToHex(Sha256String("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")), "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1")
+
+	// FIPS 180-4 / RFC 6234 SHA-512
+	t.Equal(BytesToHex(Sha512String("")), "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")
+	t.Equal(BytesToHex(Sha512String("abc")), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+	t.Equal(BytesToHex(Sha512String("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")), "204a8fc6dda82f0a0ced7beb8e08a41657c16ef468b228a8279be331a703c33596fd15c13b1b07f9aa1d3bea57789ca031ad85c7a71dd70354ec631238ca3445")
+	t.Equal(BytesToHex(Sha512String("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")), "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909")
+
+	// Streaming chunking, non-mutating Finalize, and Reset across 64-byte and 128-byte boundaries
+	let lengths: List[I64] = [0, 1, 55, 56, 63, 64, 65, 111, 112, 127, 128, 129, 256]
+	for n in lengths {
+		let data = RepeatByte(0x61 as U8, n)
+		var h256 = Sha256Hasher.New()
+		var h512 = Sha512Hasher.New()
+		var i: I64 = 0
+		for i < data.Len() {
+			let end = if i + 13 < data.Len() { i + 13 } else { data.Len() }
+			let chunk = SliceBytes(data, i, end)
+			h256.Write(chunk)
+			h512.Write(chunk)
+			i = end
+		}
+		t.Equal(h256.FinalizeHex(), Sha256Hex(data))
+		t.Equal(h256.FinalizeHex(), Sha256Hex(data))
+		t.Equal(h512.FinalizeHex(), Sha512Hex(data))
+		t.Equal(h512.FinalizeHex(), Sha512Hex(data))
+		h256.Reset()
+		h512.Reset()
+		h256.WriteString("abc")
+		h512.WriteString("abc")
+		t.Equal(h256.FinalizeHex(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+		t.Equal(h512.FinalizeHex(), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+	}
+}
+
+@Test
+fun TestHmacHkdfPbkdf2AndHelpers(t: ^testing.Test) {
+	// RFC 4231 HMAC-SHA256 & HMAC-SHA512 Test Cases 1, 2, 3, 6, 7
+	let k1 = RepeatByte(0x0b as U8, 20)
+	let d1 = StringToBytes("Hi There")
+	t.Equal(BytesToHex(HmacSha256(k1, d1)), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+	t.Equal(BytesToHex(HmacSha512(k1, d1)), "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854")
+
+	let k2 = StringToBytes("Jefe")
+	let d2 = StringToBytes("what do ya want for nothing?")
+	t.Equal(BytesToHex(HmacSha256(k2, d2)), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+	t.Equal(BytesToHex(HmacSha512(k2, d2)), "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737")
+
+	let k3 = RepeatByte(0xaa as U8, 20)
+	let d3 = RepeatByte(0xdd as U8, 50)
+	t.Equal(BytesToHex(HmacSha256(k3, d3)), "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe")
+	t.Equal(BytesToHex(HmacSha512(k3, d3)), "fa73b0089d56a284efb0f0756c890be9b1b5dbdd8ee81a3655f83e33b2279d39bf3e848279a722c806b485a47e67c807b946a337bee8942674278859e13292fb")
+
+	let k6 = RepeatByte(0xaa as U8, 131)
+	let d6 = StringToBytes("Test Using Larger Than Block-Size Key - Hash Key First")
+	t.Equal(BytesToHex(HmacSha256(k6, d6)), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+	t.Equal(BytesToHex(HmacSha512(k6, d6)), "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598")
+
+	let d7 = StringToBytes("This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.")
+	t.Equal(BytesToHex(HmacSha256(k6, d7)), "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2")
+	t.Equal(BytesToHex(HmacSha512(k6, d7)), "e37b6a775dc87dbaa4dfa9f96e5e3ffddebd71f8867289865df5a32d20cdc944b6022cac3c4982b10d5eeb55c3e4de15134676fb6de0446065c97440fa8c6a58")
+
+	// RFC 5869 HKDF-SHA256 Appendix A.1, A.2, A.3
+	let ikm1 = RepeatByte(0x0b as U8, 22)
+	let salt1 = MustHex(t, "000102030405060708090a0b0c")
+	let info1 = MustHex(t, "f0f1f2f3f4f5f6f7f8f9")
+	match HkdfSha256(ikm1, salt1, info1, 42) {
+		.Ok(okm) => t.Equal(BytesToHex(okm), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+		.Err(e) => t.Fail(e)
+	}
+
+	let ikm2 = RangeBytes(0x00, 0x50)
+	let salt2 = RangeBytes(0x60, 0xb0)
+	let info2 = RangeBytes(0xb0, 0x100)
+	t.Equal(BytesToHex(HkdfSha256Extract(salt2, ikm2)), "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244")
+	match HkdfSha256(ikm2, salt2, info2, 82) {
+		.Ok(okm) => t.Equal(BytesToHex(okm), "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87")
+		.Err(e) => t.Fail(e)
+	}
+
+	let empty: List[U8] = []
+	t.Equal(BytesToHex(HkdfSha256Extract(empty, ikm1)), "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04")
+	match HkdfSha256(ikm1, empty, empty, 42) {
+		.Ok(okm) => t.Equal(BytesToHex(okm), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
+		.Err(e) => t.Fail(e)
+	}
+
+	// HKDF-SHA512 cross-verified against OpenSSL 3
+	match HkdfSha512(ikm1, salt1, info1, 72) {
+		.Ok(okm) => t.Equal(BytesToHex(okm), "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cbcce0dff7098769cf15959867d571c1715450cb530137be3fb62f3cf32b84")
+		.Err(e) => t.Fail(e)
+	}
+
+	// HKDF length limits
+	match HkdfSha256Expand(ikm1, info1, 255 * 32 + 1) {
+		.Ok(_) => t.Fail("expected error for HKDF-SHA256 length > 255*32")
+		.Err(_) => {}
+	}
+	match HkdfSha512Expand(ikm1, info1, 255 * 64 + 1) {
+		.Ok(_) => t.Fail("expected error for HKDF-SHA512 length > 255*64")
+		.Err(_) => {}
+	}
+
+	// PBKDF2-HMAC-SHA256 (cross-verified with OpenSSL 3)
+	let pw = StringToBytes("password")
+	let salt = StringToBytes("salt")
+	match Pbkdf2HmacSha256(pw, salt, 1, 32) {
+		.Ok(dk) => t.Equal(BytesToHex(dk), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(pw, salt, 2, 32) {
+		.Ok(dk) => t.Equal(BytesToHex(dk), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(pw, salt, 4096, 32) {
+		.Ok(dk) => t.Equal(BytesToHex(dk), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(StringToBytes("passwordPASSWORDpassword"), StringToBytes("saltSALTsaltSALTsaltSALTsaltSALTsalt"), 4096, 40) {
+		.Ok(dk) => t.Equal(BytesToHex(dk), "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9")
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(pw, salt, 0, 32) {
+		.Ok(_) => t.Fail("expected error for iterations == 0")
+		.Err(_) => {}
+	}
+
+	// ConstantTimeEqual & hex/string helpers
+	t.Assert(ConstantTimeEqual(k1, RepeatByte(0x0b as U8, 20)))
+	t.Assert(!ConstantTimeEqual(k1, FlipBit(k1, 19, 1 as U8)))
+	t.Assert(!ConstantTimeEqual(k1, k2))
+	t.Equal(BytesToString(StringToBytes("hello-crypto")), "hello-crypto")
+	match HexToBytes("abc") {
+		.Ok(_) => t.Fail("expected error on odd-length hex")
+		.Err(_) => {}
+	}
+	match HexToBytes("zz") {
+		.Ok(_) => t.Fail("expected error on invalid hex")
+		.Err(_) => {}
+	}
+}
+
+// ===========================================================================
+// 2. AES-128 / AES-192 / AES-256, AES-CTR & AES-GCM (FIPS 197, SP 800-38A/D)
+// ===========================================================================
+
+@Test
+fun TestAesFips197AndCtr(t: ^testing.Test) {
+	// Spot-check algebraic S-box entries against FIPS 197 Figure 7
+	t.Assert(AesSboxByte(0x00 as U8) == 0x63 as U8)
+	t.Assert(AesSboxByte(0x01 as U8) == 0x7c as U8)
+	t.Assert(AesSboxByte(0x53 as U8) == 0xed as U8)
+	t.Assert(AesSboxByte(0xff as U8) == 0x16 as U8)
+
+	let pt = MustHex(t, "00112233445566778899aabbccddeeff")
+
+	// FIPS 197 Appendix C.1 (AES-128)
+	let k128 = MustHex(t, "000102030405060708090a0b0c0d0e0f")
+	match AesCipher.New(k128) {
+		.Ok(c) => {
+			t.Equal(c.Rounds(), 10)
+			t.Equal(c.KeySize(), 16)
+			match c.EncryptBlock(pt) {
+				.Ok(ct) => {
+					t.Equal(BytesToHex(ct), "69c4e0d86a7b0430d8cdb78070b4c55a")
+					match c.DecryptBlock(ct) {
+						.Ok(dec) => t.Equal(BytesToHex(dec), BytesToHex(pt))
+						.Err(e) => t.Fail(e)
+					}
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// FIPS 197 Appendix C.2 (AES-192)
+	let k192 = MustHex(t, "000102030405060708090a0b0c0d0e0f1011121314151617")
+	match AesCipher.New(k192) {
+		.Ok(c) => {
+			t.Equal(c.Rounds(), 12)
+			t.Equal(c.KeySize(), 24)
+			match c.EncryptBlock(pt) {
+				.Ok(ct) => {
+					t.Equal(BytesToHex(ct), "dda97ca4864cdfe06eaf70a0ec0d7191")
+					match c.DecryptBlock(ct) {
+						.Ok(dec) => t.Equal(BytesToHex(dec), BytesToHex(pt))
+						.Err(e) => t.Fail(e)
+					}
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// FIPS 197 Appendix C.3 (AES-256)
+	let k256 = MustHex(t, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	match AesCipher.New(k256) {
+		.Ok(c) => {
+			t.Equal(c.Rounds(), 14)
+			t.Equal(c.KeySize(), 32)
+			match c.EncryptBlock(pt) {
+				.Ok(ct) => {
+					t.Equal(BytesToHex(ct), "8ea2b7ca516745bfeafc49904b496089")
+					match c.DecryptBlock(ct) {
+						.Ok(dec) => t.Equal(BytesToHex(dec), BytesToHex(pt))
+						.Err(e) => t.Fail(e)
+					}
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// Reject invalid key size
+	match AesCipher.New(ZeroBytes(15)) {
+		.Ok(_) => t.Fail("expected error on 15-byte AES key")
+		.Err(_) => {}
+	}
+
+	// NIST SP 800-38A F.5.1 AES-128-CTR
+	let ctrKey = MustHex(t, "2b7e151628aed2a6abf7158809cf4f3c")
+	let ctrIv = MustHex(t, "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
+	let ctrPt = MustHex(t, "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+	match AesCtrCrypt(ctrKey, ctrIv, ctrPt) {
+		.Ok(ct) => {
+			t.Equal(BytesToHex(ct), "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee")
+			match AesCtrCrypt(ctrKey, ctrIv, ct) {
+				.Ok(rt) => t.Equal(BytesToHex(rt), BytesToHex(ctrPt))
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+}
+
+fun AssertAesGcmVector(t: ^testing.Test, keyHex: String, nonceHex: String, ptHex: String, aadHex: String, expectedCtHex: String, expectedTagHex: String) {
+	let key = MustHex(t, keyHex)
+	let nonce = MustHex(t, nonceHex)
+	let pt = MustHex(t, ptHex)
+	let aad = MustHex(t, aadHex)
+
+	match AesGcmSeal(key, nonce, pt, aad) {
+		.Ok(sealed) => {
+			t.Equal(BytesToHex(sealed), expectedCtHex + expectedTagHex)
+			match AesGcmOpen(key, nonce, sealed, aad) {
+				.Ok(opened) => t.Equal(BytesToHex(opened), ptHex)
+				.Err(e) => t.Fail(e)
+			}
+			// Flipping a tag bit must fail authentication
+			let badTag = FlipBit(sealed, sealed.Len() - 1, 1 as U8)
+			match AesGcmOpen(key, nonce, badTag, aad) {
+				.Ok(_) => t.Fail("expected AES-GCM auth failure on modified tag")
+				.Err(_) => {}
+			}
+			// Flipping an AAD bit (or adding AAD when empty) must fail authentication
+			let badAad = if aad.Len() > 0 { FlipBit(aad, 0, 1 as U8) } else { [1 as U8] }
+			match AesGcmOpen(key, nonce, sealed, badAad) {
+				.Ok(_) => t.Fail("expected AES-GCM auth failure on modified AAD")
+				.Err(_) => {}
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+}
+
+@Test
+fun TestAesGcmNistSp80038dVectors(t: ^testing.Test) {
+	// AES-128-GCM Test Cases 1, 2, 3, 4, 5 (64-bit nonce), 6 (60-byte nonce)
+	AssertAesGcmVector(t, "00000000000000000000000000000000", "000000000000000000000000", "", "", "", "58e2fccefa7e3061367f1d57a4e7455a")
+	AssertAesGcmVector(t, "00000000000000000000000000000000", "000000000000000000000000", "00000000000000000000000000000000", "", "0388dace60b6a392f328c2b971b2fe78", "ab6e47d42cec13bdf53a67b21257bddf")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255", "", "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985", "4d5c2af327cd64a62cf35abd2ba6fab4")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091", "5bc94fbc3221a5db94fae95ae7121a47")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308", "cafebabefacedbad", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "61353b4c2806934a777ff51fa22a4755699b2a714fcdc6f83766e5f97b6c742373806900e49f24b22b097544d4896b424989b5e1ebac0f07c23f4598", "3612d2e79e3b0785561be14aaca2fccb")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308", "9313225df88406e555909c5aff5269aa6a7a9538534f7da1e4c303d2a318a728c3c0c95156809539fcf0e2429a6b525416aedbf5a0de6a57a637b39b", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "8ce24998625615b603a033aca13fb894be9112a5c3a211a8ba262a3cca7e2ca701e4a9a4fba43c90ccdcb281d48c7c6fd62875d2aca417034c34aee5", "619cc5aefffe0bfa462af43c1699d050")
+
+	// AES-192-GCM Test Case 10
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308feffe9928665731c", "cafebabefacedbaddecaf888", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "3980ca0b3c00e841eb06fac4872a2757859e1ceaa6efd984628593b40ca1e19c7d773d00c144c525ac619d18c84a3f4718e2448b2fe324d9ccda2710", "2519498e80f1478f37ba55bd6d27618c")
+
+	// AES-256-GCM Test Cases 13, 14, 15, 16, 17 (64-bit nonce)
+	AssertAesGcmVector(t, "0000000000000000000000000000000000000000000000000000000000000000", "000000000000000000000000", "", "", "", "530f8afbc74536b9a963b4f1c4cb738b")
+	AssertAesGcmVector(t, "0000000000000000000000000000000000000000000000000000000000000000", "000000000000000000000000", "00000000000000000000000000000000", "", "cea7403d4d606b6e074ec5d3baf39d18", "d0d1c8a799996bf0265b98b5d48ab919")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255", "", "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad", "b094dac5d93471bdec1a502270e3cc6c")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662", "76fc6ece0f4e1768cddf8853bb2d551b")
+	AssertAesGcmVector(t, "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308", "cafebabefacedbad", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "c3762df1ca787d32ae47c13bf19844cbaf1ae14d0b976afac52ff7d79bba9de0feb582d33934a4f0954cc2363bc73f7862ac430e64abe499f47c9b1f", "3a337dbf46a792c45e454913fe2ea8f2")
+
+	// Empty nonce and truncated ciphertext errors
+	let empty: List[U8] = []
+	match AesGcmSeal(ZeroBytes(16), empty, empty, empty) {
+		.Ok(_) => t.Fail("expected error on empty nonce")
+		.Err(_) => {}
+	}
+	match AesGcmOpen(ZeroBytes(16), ZeroBytes(12), ZeroBytes(15), empty) {
+		.Ok(_) => t.Fail("expected error on truncated ciphertext")
+		.Err(_) => {}
+	}
+}
+
+// ===========================================================================
+// 3. ChaCha20, Poly1305, ChaCha20-Poly1305 & XChaCha20-Poly1305 (RFC 8439)
+// ===========================================================================
+
+@Test
+fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
+	// RFC 8439 §2.3.2 ChaCha20 block function
+	let key232 = RangeBytes(0, 32)
+	let nonce232 = MustHex(t, "000000090000004a00000000")
+	match ChaCha20Block(key232, 1 as U32, nonce232) {
+		.Ok(blk) => t.Equal(BytesToHex(blk), "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e")
+		.Err(e) => t.Fail(e)
+	}
+
+	// RFC 8439 §2.4.2 ChaCha20 encryption
+	let nonce242 = MustHex(t, "000000000000004a00000000")
+	let ptSunscreen = StringToBytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+	match ChaCha20Xor(key232, 1 as U32, nonce242, ptSunscreen) {
+		.Ok(ct) => {
+			t.Equal(BytesToHex(ct), "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d")
+			match ChaCha20Xor(key232, 1 as U32, nonce242, ct) {
+				.Ok(rt) => t.Equal(BytesToString(rt), BytesToString(ptSunscreen))
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// RFC 8439 §2.5.2 Poly1305 MAC
+	let polyKey = MustHex(t, "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+	let polyMsg = StringToBytes("Cryptographic Forum Research Group")
+	match Poly1305Mac(polyKey, polyMsg) {
+		.Ok(tag) => t.Equal(BytesToHex(tag), "a8061dc1305136c6c22b8baf0c0127a9")
+		.Err(e) => t.Fail(e)
+	}
+
+	// RFC 8439 §2.8.2 ChaCha20-Poly1305 AEAD
+	let aeadKey = MustHex(t, "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+	let aeadNonce = MustHex(t, "070000004041424344454647")
+	let aeadAad = MustHex(t, "50515253c0c1c2c3c4c5c6c7")
+	let expectedAeadCt = "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+	let expectedAeadTag = "1ae10b594f09e26a7e902ecbd0600691"
+	match ChaCha20Poly1305Seal(aeadKey, aeadNonce, ptSunscreen, aeadAad) {
+		.Ok(sealed) => {
+			t.Equal(BytesToHex(sealed), expectedAeadCt + expectedAeadTag)
+			match ChaCha20Poly1305Open(aeadKey, aeadNonce, sealed, aeadAad) {
+				.Ok(opened) => t.Equal(BytesToString(opened), BytesToString(ptSunscreen))
+				.Err(e) => t.Fail(e)
+			}
+			// Tamper ciphertext, tag, and AAD
+			match ChaCha20Poly1305Open(aeadKey, aeadNonce, FlipBit(sealed, 0, 1 as U8), aeadAad) {
+				.Ok(_) => t.Fail("expected ChaCha20-Poly1305 auth failure on tampered ciphertext")
+				.Err(_) => {}
+			}
+			match ChaCha20Poly1305Open(aeadKey, aeadNonce, FlipBit(sealed, sealed.Len() - 1, 1 as U8), aeadAad) {
+				.Ok(_) => t.Fail("expected ChaCha20-Poly1305 auth failure on tampered tag")
+				.Err(_) => {}
+			}
+			match ChaCha20Poly1305Open(aeadKey, aeadNonce, sealed, FlipBit(aeadAad, 0, 1 as U8)) {
+				.Ok(_) => t.Fail("expected ChaCha20-Poly1305 auth failure on tampered AAD")
+				.Err(_) => {}
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// draft-irtf-cfrg-xchacha §2.2.1 HChaCha20
+	let hcNonce = MustHex(t, "000000090000004a0000000031415927")
+	match HChaCha20(key232, hcNonce) {
+		.Ok(subkey) => t.Equal(BytesToHex(subkey), "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc")
+		.Err(e) => t.Fail(e)
+	}
+
+	// draft-irtf-cfrg-xchacha §A.3.1 XChaCha20-Poly1305
+	let xNonce = MustHex(t, "404142434445464748494a4b4c4d4e4f5051525354555657")
+	let expectedXCt = "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52e"
+	let expectedXTag = "c0875924c1c7987947deafd8780acf49"
+	match XChaCha20Poly1305Seal(aeadKey, xNonce, ptSunscreen, aeadAad) {
+		.Ok(sealed) => {
+			t.Equal(BytesToHex(sealed), expectedXCt + expectedXTag)
+			match XChaCha20Poly1305Open(aeadKey, xNonce, sealed, aeadAad) {
+				.Ok(opened) => t.Equal(BytesToString(opened), BytesToString(ptSunscreen))
+				.Err(e) => t.Fail(e)
+			}
+			match XChaCha20Poly1305Open(aeadKey, xNonce, FlipBit(sealed, sealed.Len() - 1, 0x80 as U8), aeadAad) {
+				.Ok(_) => t.Fail("expected XChaCha20-Poly1305 auth failure on tampered tag")
+				.Err(_) => {}
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+}
+
+// ===========================================================================
+// 4. X25519 (RFC 7748) & Ed25519 (RFC 8032)
+// ===========================================================================
+
+@Test
+fun TestX25519Rfc7748Vectors(t: ^testing.Test) {
+	// RFC 7748 §5.2 Vector 1
+	let s1 = MustHex(t, "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+	let u1 = MustHex(t, "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+	match X25519(s1, u1) {
+		.Ok(out) => t.Equal(BytesToHex(out), "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+		.Err(e) => t.Fail(e)
+	}
+
+	// RFC 7748 §5.2 Vector 2
+	let s2 = MustHex(t, "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d")
+	let u2 = MustHex(t, "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493")
+	match X25519(s2, u2) {
+		.Ok(out) => t.Equal(BytesToHex(out), "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957")
+		.Err(e) => t.Fail(e)
+	}
+
+	// RFC 7748 §5.2 Iterated test: 1 iteration and 1,000 iterations
+	var k = ZeroBytes(32)
+	k.Set(0, 9 as U8)
+	var u = CloneBytes(k)
+	var it: I64 = 1
+	for it <= 1000 {
+		match X25519(k, u) {
+			.Ok(nxt) => {
+				u = k
+				k = nxt
+			}
+			.Err(e) => t.Fail(e)
+		}
+		if it == 1 {
+			t.Equal(BytesToHex(k), "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079")
+		}
+		it += 1
+	}
+	t.Equal(BytesToHex(k), "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51")
+
+	// RFC 7748 §6.1 Diffie-Hellman (Alice & Bob)
+	let alicePriv = MustHex(t, "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+	let bobPriv = MustHex(t, "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+	let expectedAlicePub = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+	let expectedBobPub = "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
+	let expectedShared = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+
+	match X25519Base(alicePriv) {
+		.Ok(alicePub) => {
+			t.Equal(BytesToHex(alicePub), expectedAlicePub)
+			match X25519Base(bobPriv) {
+				.Ok(bobPub) => {
+					t.Equal(BytesToHex(bobPub), expectedBobPub)
+					match X25519SharedSecret(alicePriv, bobPub) {
+						.Ok(ss1) => t.Equal(BytesToHex(ss1), expectedShared)
+						.Err(e) => t.Fail(e)
+					}
+					match X25519SharedSecret(bobPriv, alicePub) {
+						.Ok(ss2) => t.Equal(BytesToHex(ss2), expectedShared)
+						.Err(e) => t.Fail(e)
+					}
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// Low-order point rejection (all-zero output)
+	let zeroPt = ZeroBytes(32)
+	match X25519SharedSecret(alicePriv, zeroPt) {
+		.Ok(_) => t.Fail("expected X25519SharedSecret to reject low-order zero point")
+		.Err(_) => {}
+	}
+	let orderOne = ZeroBytes(32)
+	orderOne.Set(0, 1 as U8)
+	match X25519SharedSecret(alicePriv, orderOne) {
+		.Ok(_) => t.Fail("expected X25519SharedSecret to reject low-order point u=1")
+		.Err(_) => {}
+	}
+
+	// OS CSPRNG key generation round-trip
+	match X25519GenerateKey() {
+		.Ok(kpA) => match X25519GenerateKey() {
+			.Ok(kpB) => {
+				match kpA.SharedSecret(kpB.publicKey) {
+					.Ok(ssA) => match kpB.SharedSecret(kpA.publicKey) {
+						.Ok(ssB) => t.Assert(ConstantTimeEqual(ssA, ssB))
+						.Err(e) => t.Fail(e)
+					}
+					.Err(e) => t.Fail(e)
+				}
+			}
+			.Err(e) => t.Fail(e)
+		}
+		.Err(e) => t.Fail(e)
+	}
+}
+
+fun AssertEd25519Vector(t: ^testing.Test, seedHex: String, expectedPubHex: String, msg: List[U8], expectedSigHex: String) {
+	let seed = MustHex(t, seedHex)
+	match Ed25519KeyPairFromSeed(seed) {
+		.Ok(kp) => {
+			t.Equal(BytesToHex(kp.publicKey), expectedPubHex)
+			t.Equal(kp.privateKey.Len(), 64)
+			match kp.Sign(msg) {
+				.Ok(sig) => {
+					t.Equal(BytesToHex(sig), expectedSigHex)
+					t.Assert(Ed25519Verify(kp.publicKey, msg, sig))
+					// Signing with 64-byte expanded privateKey must produce identical signature
+					match Ed25519Sign(kp.privateKey, msg) {
+						.Ok(sig2) => t.Equal(BytesToHex(sig2), expectedSigHex)
+						.Err(e) => t.Fail(e)
+					}
+					// Tampered signature must fail
+					t.Assert(!Ed25519Verify(kp.publicKey, msg, FlipBit(sig, 0, 1 as U8)))
+					t.Assert(!Ed25519Verify(kp.publicKey, msg, FlipBit(sig, 63, 1 as U8)))
+					// Tampered message must fail
+					let badMsg = if msg.Len() > 0 { FlipBit(msg, 0, 1 as U8) } else { [0 as U8] }
+					t.Assert(!Ed25519Verify(kp.publicKey, badMsg, sig))
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+}
+
+@Test
+fun TestEd25519Rfc8032VectorsAndStrictChecks(t: ^testing.Test) {
+	let empty: List[U8] = []
+
+	// RFC 8032 §7.1 Test Vector 1 (empty message)
+	AssertEd25519Vector(t, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", empty, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+
+	// RFC 8032 §7.1 Test Vector 2 (1-byte message 0x72)
+	AssertEd25519Vector(t, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", MustHex(t, "72"), "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+
+	// RFC 8032 §7.1 Test Vector 3 (2-byte message 0xaf82)
+	AssertEd25519Vector(t, "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", MustHex(t, "af82"), "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")
+
+	// RFC 8032 §7.1 Test Vector SHA(abc)
+	AssertEd25519Vector(t, "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42", "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf", MustHex(t, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"), "dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704")
+
+	// 1024-byte message vector cross-verified against OpenSSL 3
+	let msg1024: List[U8] = []
+	var i: I64 = 0
+	for i < 1024 {
+		msg1024.Push((i & 0xFF) as U8)
+		i += 1
+	}
+	AssertEd25519Vector(t, "f5e5767cf153319517630f226876b86c8160cc583bc013744c6bf255f5cc0ee5", "278117fc144c72340f67d0f2316e8386ceffbf2b2428c9c51fef7c597f1d426e", msg1024, "5489fa881b4ca5829d9e28bb73c29a6689932414090308f9822c676e542a4a30bc70eec2313248e92e2bd80463914b95ca8d5c9a3c8e38f1dd3ab1d01bcbdb07")
+
+	// Strict canonical S < L malleability rejection: S + L must be rejected!
+	let pub1 = MustHex(t, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+	let sig1 = MustHex(t, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+	let lBytes = MustHex(t, "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
+	// Construct malleable signature with S' = S + L (still < 2^256 since high byte 0x0b + 0x10 = 0x1b)
+	let mallSig = CloneBytes(sig1)
+	var carry: U64 = 0 as U64
+	var idx: I64 = 0
+	for idx < 32 {
+		let sum = mallSig[32 + idx] as U64 + lBytes[idx] as U64 + carry
+		mallSig.Set(32 + idx, (sum & 0xFF as U64) as U8)
+		carry = sum >> 8
+		idx += 1
+	}
+	t.Assert(!Ed25519Verify(pub1, empty, mallSig))
+
+	// Strict canonical S == L rejection
+	let sigEqL = ConcatBytes(SliceBytes(sig1, 0, 32), lBytes)
+	t.Assert(!Ed25519Verify(pub1, empty, sigEqL))
+
+	// Strict non-canonical y == p rejection for public key and R
+	let nonCanonP = MustHex(t, "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")
+	t.Assert(!Ed25519Verify(nonCanonP, empty, sig1))
+	let sigBadR = ConcatBytes(nonCanonP, SliceBytes(sig1, 32, 64))
+	t.Assert(!Ed25519Verify(pub1, empty, sigBadR))
+
+	// Strict non-canonical x == 0 with sign bit set (y = 1, sign = 1 -> 01 00..00 80)
+	let nonCanonZero = ZeroBytes(32)
+	nonCanonZero.Set(0, 1 as U8)
+	nonCanonZero.Set(31, 0x80 as U8)
+	t.Assert(!Ed25519Verify(nonCanonZero, empty, sig1))
+
+	// OS CSPRNG Ed25519GenerateKey round-trip
+	match Ed25519GenerateKey() {
+		.Ok(kp) => {
+			let msg = StringToBytes("pure-lin modern cryptography")
+			match kp.Sign(msg) {
+				.Ok(sig) => {
+					t.Assert(Ed25519Verify(kp.publicKey, msg, sig))
+					t.Assert(!Ed25519Verify(kp.publicKey, StringToBytes("tampered"), sig))
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+}

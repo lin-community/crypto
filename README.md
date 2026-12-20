@@ -1,0 +1,93 @@
+# crypto
+
+Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaCha20-Poly1305**, **XChaCha20-Poly1305**, **X25519**, **Ed25519**, **SHA-256/512**, **HMAC**, **HKDF**, and **PBKDF2** with zero external dependencies and zero FFI (`[pure]`).
+
+## Features & Standards
+
+- **AES-128 / AES-192 / AES-256 & AES-GCM (NIST FIPS 197, SP 800-38A, SP 800-38D)** — `src/aes_gcm.lin`
+  - Algebraically derived GF(2^8) S-box (`0x11B` + affine `0x63`), key expansion for 128/192/256-bit keys
+  - `AesCipher` (`New`, `EncryptBlock`, `DecryptBlock`, `Rounds`, `KeySize`)
+  - `AesCtrCrypt` (128-bit big-endian counter mode)
+  - `AesGcmSeal` / `AesGcmOpen` with branchless constant-time GF(2^128) GHASH, arbitrary non-empty nonce lengths (12-byte fast path), and constant-time tag verification
+- **ChaCha20, Poly1305, ChaCha20-Poly1305 & XChaCha20-Poly1305 (RFC 8439 & draft-irtf-cfrg-xchacha)** — `src/chacha20.lin`
+  - `ChaCha20Block`, `ChaCha20Xor`, `HChaCha20`
+  - `Poly1305Mac` (overflow-free 5×26-bit limb constant-time reduction mod 2^130 − 5)
+  - `ChaCha20Poly1305Seal` / `ChaCha20Poly1305Open` (12-byte nonce AEAD)
+  - `XChaCha20Poly1305Seal` / `XChaCha20Poly1305Open` (24-byte extended-nonce AEAD)
+- **X25519 (RFC 7748) & Ed25519 (RFC 8032)** — `src/curve25519.lin`
+  - Radix-2^25.5 (10×`I64`) field arithmetic over `p = 2^255 − 19`
+  - Constant-time Montgomery ladder `X25519`, `X25519Base`, `X25519SharedSecret` (rejects all-zero low-order shared secrets), `X25519IsAllZero`, and `X25519GenerateKey` (`std.rand`)
+  - Extended twisted Edwards coordinates `(X, Y, Z, T)` with complete unified addition and constant-time scalar multiplication
+  - `Ed25519KeyPairFromSeed`, `Ed25519GenerateKey`, `Ed25519Sign` (32-byte seed or 64-byte private key), and `Ed25519Verify` (strict canonical `S < L` and `y < p` checks preventing malleability)
+- **Hashes, MACs, KDFs & Utilities (FIPS 180-4, RFC 6234, RFC 2104, RFC 5869, RFC 8018)** — `src/kdf.lin`
+  - `Sha256` / `Sha256Hex` / `Sha256String` / streaming `Sha256Hasher`
+  - `Sha512` / `Sha512Hex` / `Sha512String` / streaming `Sha512Hasher`
+  - `HmacSha256` / `HmacSha512`
+  - `HkdfSha256Extract` / `HkdfSha256Expand` / `HkdfSha256` and `HkdfSha512Extract` / `HkdfSha512Expand` / `HkdfSha512`
+  - `Pbkdf2HmacSha256`
+  - `ConstantTimeEqual`, `StringToBytes`, `BytesToString`, `BytesToHex`, `HexToBytes`
+
+## Installation
+
+Add `crypto` to your `lin.toml`:
+
+```toml
+[dependencies]
+"lin-community/crypto" = "0.1.0"
+```
+
+## Quick Start
+
+```lin
+import crypto
+
+// 1. AES-256-GCM authenticated encryption
+let key = try crypto.HexToBytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+let nonce = try crypto.HexToBytes("cafebabefacedbaddecaf888")
+let aad = crypto.StringToBytes("header")
+let sealed = try crypto.AesGcmSeal(key, nonce, crypto.StringToBytes("secret payload"), aad)
+let plain = try crypto.AesGcmOpen(key, nonce, sealed, aad)
+
+// 2. XChaCha20-Poly1305 with a 24-byte nonce
+let xNonce = try crypto.HexToBytes("404142434445464748494a4b4c4d4e4f5051525354555657")
+let xSealed = try crypto.XChaCha20Poly1305Seal(key, xNonce, crypto.StringToBytes("hello"), aad)
+let xPlain = try crypto.XChaCha20Poly1305Open(key, xNonce, xSealed, aad)
+
+// 3. X25519 key agreement (RFC 7748)
+let alice = try crypto.X25519GenerateKey()
+let bob = try crypto.X25519GenerateKey()
+let sharedA = try alice.SharedSecret(bob.publicKey)
+let sharedB = try bob.SharedSecret(alice.publicKey)
+
+// 4. Ed25519 signing and verification (RFC 8032)
+let signer = try crypto.Ed25519GenerateKey()
+let msg = crypto.StringToBytes("authenticated message")
+let sig = try signer.Sign(msg)
+let valid = crypto.Ed25519Verify(signer.publicKey, msg, sig)
+
+// 5. HKDF-SHA256 key derivation (RFC 5869)
+let derived = try crypto.HkdfSha256(sharedA, crypto.StringToBytes("salt"), crypto.StringToBytes("app-key"), 32)
+```
+
+## Security Notes
+
+- **Nonce uniqueness**: Never reuse a `(key, nonce)` pair with `AesGcmSeal`, `AesCtrCrypt`, `ChaCha20Xor`, or `ChaCha20Poly1305Seal`. When generating random nonces without a counter, prefer `XChaCha20Poly1305Seal` (192-bit nonces).
+- **X25519 low-order points**: Use `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) when deriving shared secrets from untrusted peer public keys.
+- **Ed25519 strict verification**: `Ed25519Verify` rejects non-canonical `S >= L`, non-canonical `y >= 2^255 − 19`, and non-canonical `-0` encodings, and checks the exact group equation `[S]B == R + [k]A`.
+- **Side-channel scope**: Tag verification (`ConstantTimeEqual`), GHASH multiplication, Poly1305 final reduction, the X25519 Montgomery ladder, and Ed25519 scalar multiplication avoid secret-dependent control flow. However, table-based AES S-box lookups and pure-Lin arithmetic are not formally audited against hardware microarchitectural side channels (cache timing or power analysis).
+
+## Verification & Testing
+
+Run all quality gates locally:
+
+```bash
+lin fmt --check
+lin check --deny-warnings
+lin test --no-cache
+```
+
+Tests cross-verify bit-for-bit against official test vectors from NIST FIPS 197, NIST SP 800-38A/D, RFC 8439, draft-irtf-cfrg-xchacha, RFC 7748, RFC 8032, RFC 6234, RFC 4231, RFC 5869, and RFC 8018.
+
+## License
+
+Apache-2.0 — see `LICENSE`.
