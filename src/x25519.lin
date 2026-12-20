@@ -1,0 +1,115 @@
+//! RFC 7748 X25519 elliptic curve Diffie-Hellman key agreement.
+
+/// Constant-time check returning `true` iff every byte in `bytes` is zero.
+pub fun X25519IsAllZero(bytes: List[U8]) -> Bool {
+	var acc: U8 = 0 as U8
+	for b in bytes {
+		acc = acc | b
+	}
+	acc == 0 as U8
+}
+
+/// Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using a constant-time Montgomery ladder.
+///
+/// For key agreement, prefer `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) to reject low-order points.
+pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
+	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
+	if uCoord.Len() != 32 { return .Err("x25519: u-coordinate must be 32 bytes") }
+
+	// Clamp scalar per RFC 7748 §5
+	let k: List[U8] = []
+	for b in scalar {
+		k.Push(b)
+	}
+	k.Set(0, k[0] & 248 as U8)
+	k.Set(31, k[31] & 127 as U8 | 64 as U8)
+
+	let x1 = FeFromBytes(uCoord)
+	var x2 = FeOne()
+	var z2 = FeZero()
+	var x3 = x1
+	var z3 = FeOne()
+	var swap: I64 = 0
+
+	var t: I64 = 254
+	for t >= 0 {
+		let kt = (k[t / 8] >> (t % 8) as U8 & 1 as U8) as I64
+		swap = swap ^ kt
+		let px = FeCSwap(x2, x3, swap)
+		x2 = px.a
+		x3 = px.b
+		let pz = FeCSwap(z2, z3, swap)
+		z2 = pz.a
+		z3 = pz.b
+		swap = kt
+
+		let a = FeAdd(x2, z2)
+		let aa = FeSq(a)
+		let b = FeSub(x2, z2)
+		let bb = FeSq(b)
+		let e = FeSub(aa, bb)
+		let c = FeAdd(x3, z3)
+		let d = FeSub(x3, z3)
+		let da = FeMul(d, a)
+		let cb = FeMul(c, b)
+		x3 = FeSq(FeAdd(da, cb))
+		z3 = FeMul(x1, FeSq(FeSub(da, cb)))
+		x2 = FeMul(aa, bb)
+		z2 = FeMul(e, FeAdd(aa, FeMulA24(e)))
+
+		t -= 1
+	}
+
+	let pxEnd = FeCSwap(x2, x3, swap)
+	x2 = pxEnd.a
+	let pzEnd = FeCSwap(z2, z3, swap)
+	z2 = pzEnd.a
+
+	Zeroize(k)
+	let out = FeMul(x2, FeInvert(z2))
+	.Ok(FeToBytes(out))
+}
+
+/// Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`).
+pub fun X25519Base(scalar: List[U8]) -> List[U8] ! String {
+	let base = ZeroBytes(32)
+	base.Set(0, 9 as U8)
+	X25519(scalar, base)
+}
+
+/// Computes an X25519 ECDH shared secret and rejects low-order peer points that produce an all-zero output (RFC 7748 §6.1).
+pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] ! String {
+	let shared = try X25519(scalar, peerPublic)
+	if X25519IsAllZero(shared) {
+		return .Err("x25519: low-order point produced all-zero shared secret")
+	}
+	.Ok(shared)
+}
+
+/// An X25519 key pair consisting of a 32-byte private key and 32-byte public key.
+pub struct X25519KeyPair {
+	pub privateKey: List[U8]
+	pub publicKey: List[U8]
+}
+
+def X25519KeyPair {
+	/// Returns a copy of the 32-byte public key.
+	pub fun PublicKey(self) -> List[U8] {
+		SliceBytes(self.publicKey, 0, self.publicKey.Len())
+	}
+
+	/// Returns a copy of the 32-byte private key.
+	pub fun PrivateKey(self) -> List[U8] {
+		SliceBytes(self.privateKey, 0, self.privateKey.Len())
+	}
+
+	/// Computes the ECDH shared secret with `peerPublic`, rejecting all-zero low-order outputs.
+	pub fun SharedSecret(self, peerPublic: List[U8]) -> List[U8] ! String {
+		X25519SharedSecret(self.privateKey, peerPublic)
+	}
+
+	/// Overwrites the private key bytes in place with zeros.
+	pub fun Zeroize(self) {
+		Zeroize(self.privateKey)
+	}
+}

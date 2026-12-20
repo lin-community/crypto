@@ -1,6 +1,25 @@
 //! NIST FIPS 197 AES-128 / AES-192 / AES-256 block cipher, AES-CTR mode,
 //! and NIST SP 800-38D AES-GCM authenticated encryption (AEAD).
 
+// FIPS 197 Figure 7: AES S-box lookup table in static .rodata (zero runtime construction).
+const AES_SBOX: String = "c|w{\xF2ko\xC50\x01g+\xFE׫vʂ\xC9}\xFAYG\xF0\xADԢ\xAF\x9C\xA4r\xC0\xB7\xFD\x93&6?\xF7\xCC4\xA5\xE5\xF1q\xD81\x15\x04\xC7#\xC3\x18\x96\x05\x9A\x07\x12\x80\xE2\xEB'\xB2u\t\x83,\x1A\x1BnZ\xA0R;ֳ)\xE3/\x84S\xD1\0\xED \xFC\xB1[j˾9JLX\xCF\xD0\xEF\xAA\xFBCM3\x85E\xF9\x02\x7FP<\x9F\xA8Q\xA3@\x8F\x92\x9D8\xF5\xBC\xB6\xDA!\x10\xFF\xF3\xD2\xCD\x0C\x13\xEC_\x97D\x17ħ~=d]\x19s`\x81O\xDC\"*\x90\x88F\xEE\xB8\x14\xDE^\x0B\xDB\xE02:\nI\x06$\\\xC2Ӭb\x91\x95\xE4y\xE7\xC87m\x8D\xD5N\xA9lV\xF4\xEAez\xAE\x08\xBAx%.\x1C\xA6\xB4\xC6\xE8\xDDt\x1FK\xBD\x8B\x8Ap>\xB5fH\x03\xF6\x0Ea5W\xB9\x86\xC1\x1D\x9E\xE1\xF8\x98\x11iَ\x94\x9B\x1E\x87\xE9\xCEU(ߌ\xA1\x89\r\xBF\xE6BhA\x99-\x0F\xB0T\xBB\x16"
+
+// FIPS 197 Figure 14: AES inverse S-box lookup table in static .rodata.
+const AES_INV_SBOX: String = "R\tj\xD506\xA58\xBF@\xA3\x9E\x81\xF3\xD7\xFB|\xE39\x82\x9B/\xFF\x874\x8ECD\xC4\xDE\xE9\xCBT{\x942\xA6\xC2#=\xEEL\x95\x0BB\xFA\xC3N\x08.\xA1f(\xD9$\xB2v[\xA2Im\x8B\xD1%r\xF8\xF6d\x86h\x98\x16Ԥ\\\xCC]e\xB6\x92lpHP\xFD\xED\xB9\xDA^\x15FW\xA7\x8D\x9D\x84\x90ث\0\x8C\xBC\xD3\n\xF7\xE4X\x05\xB8\xB3E\x06\xD0,\x1E\x8F\xCA?\x0F\x02\xC1\xAF\xBD\x03\x01\x13\x8Ak:\x91\x11AOg\xDC\xEA\x97\xF2\xCF\xCE\xF0\xB4\xE6s\x96\xACt\"\xE7\xAD5\x85\xE2\xF97\xE8\x1Cu\xDFnG\xF1\x1Aq\x1D)ŉo\xB7b\x0E\xAA\x18\xBE\x1B\xFCV>K\xC6\xD2y \x9A\xDB\xC0\xFEx\xCDZ\xF4\x1Fݨ3\x88\x07\xC71\xB1\x12\x10Y'\x80\xEC_`Q\x7F\xA9\x19\xB5J\r-\xE5z\x9F\x93ɜ\xEF\xA0\xE0;M\xAE*\xF5\xB0\xC8\xEB\xBB<\x83S\x99a\x17+\x04~\xBAw\xD6&\xE1i\x14cU!\x0C}"
+
+// NIST SP 800-38D §5.2.1.1: max plaintext is (2^32 - 2) * 16 bytes (68,719,476,704 bytes)
+const AES_GCM_MAX_PLAINTEXT_LEN: I64 = 68719476704
+
+// NIST SP 800-38D §5.2.1.1: max AAD byte length is 2^61 - 1 (bit length fits in U64)
+const AES_GCM_MAX_AAD_LEN: I64 = 2305843009213693951
+
+// Standard 96-bit (12-byte) AES-GCM nonce size and 128-bit (16-byte) tag size
+const AES_GCM_NONCE_SIZE: I64 = 12
+const AES_GCM_TAG_SIZE: I64 = 16
+
+// NIST SP 800-38D §6.3: GF(2^128) reduction polynomial R = 0xE1 || 0^120 (x^128 + x^7 + x^2 + x + 1)
+const GCM_REDUCTION_POLY: U64 = 0xE100000000000000 as U64
+
 fun AesXtime(x: U8) -> U8 {
 	let v = x as U32
 	let hi = v >> 7 & 1 as U32
@@ -54,29 +73,11 @@ pub fun AesSboxByte(x: U8) -> U8 {
 	s as U8
 }
 
-struct AesTables {
-	sbox: List[U8]
-	invSbox: List[U8]
-}
-
-fun AesBuildTables() -> AesTables {
-	let sbox: List[U8] = []
-	let invSbox = ZeroBytes(256)
-	var i: I64 = 0
-	for i < 256 {
-		let sb = AesSboxByte(i as U8)
-		sbox.Push(sb)
-		invSbox.Set(sb as I64, i as U8)
-		i += 1
-	}
-	AesTables{ sbox: sbox; invSbox: invSbox }
-}
-
-fun AesSubWord(sbox: List[U8], w: U32) -> U32 {
-	let b0 = sbox[(w >> 24 & 0xFF as U32) as I64] as U32
-	let b1 = sbox[(w >> 16 & 0xFF as U32) as I64] as U32
-	let b2 = sbox[(w >> 8 & 0xFF as U32) as I64] as U32
-	let b3 = sbox[(w & 0xFF as U32) as I64] as U32
+fun AesSubWord(w: U32) -> U32 {
+	let b0 = AES_SBOX.ByteAt((w >> 24 & 0xFF as U32) as I64) as U32
+	let b1 = AES_SBOX.ByteAt((w >> 16 & 0xFF as U32) as I64) as U32
+	let b2 = AES_SBOX.ByteAt((w >> 8 & 0xFF as U32) as I64) as U32
+	let b3 = AES_SBOX.ByteAt((w & 0xFF as U32) as I64) as U32
 	b0 << 24 | b1 << 16 | b2 << 8 | b3
 }
 
@@ -84,101 +85,145 @@ fun AesRotWord(w: U32) -> U32 {
 	w << 8 | w >> 24
 }
 
-fun AesAddRoundKey(st: List[U8], rk: List[U32], round: I64) {
-	var c: I64 = 0
-	for c < 4 {
-		let w = rk[round * 4 + c]
-		st.Set(c * 4 + 0, st[c * 4 + 0] ^ (w >> 24 & 0xFF as U32) as U8)
-		st.Set(c * 4 + 1, st[c * 4 + 1] ^ (w >> 16 & 0xFF as U32) as U8)
-		st.Set(c * 4 + 2, st[c * 4 + 2] ^ (w >> 8 & 0xFF as U32) as U8)
-		st.Set(c * 4 + 3, st[c * 4 + 3] ^ (w & 0xFF as U32) as U8)
-		c += 1
+/// Stack-allocated 16-byte AES state block avoiding per-block heap allocations.
+struct AesBlockState {
+	b: Array[U8, 16]
+}
+
+def AesBlockState {
+	fun FromList(input: List[U8], off: I64) -> AesBlockState {
+		var arr: Array[U8, 16] = Array.Zero()
+		var i: I64 = 0
+		for i < 16 {
+			arr.Set(i, input[off + i])
+			i += 1
+		}
+		AesBlockState{ b: arr }
 	}
-}
 
-fun AesSubBytes(st: List[U8], table: List[U8]) {
-	var i: I64 = 0
-	for i < 16 {
-		st.Set(i, table[st[i] as I64])
-		i += 1
+	fun AddRoundKey(var self, rk: List[U32], round: I64) {
+		var c: I64 = 0
+		for c < 4 {
+			let w = rk[round * 4 + c]
+			let off = c * 4
+			self.b.Set(off, self.b[off] ^ (w >> 24 & 0xFF as U32) as U8)
+			self.b.Set(off + 1, self.b[off + 1] ^ (w >> 16 & 0xFF as U32) as U8)
+			self.b.Set(off + 2, self.b[off + 2] ^ (w >> 8 & 0xFF as U32) as U8)
+			self.b.Set(off + 3, self.b[off + 3] ^ (w & 0xFF as U32) as U8)
+			c += 1
+		}
 	}
-}
 
-fun AesShiftRows(st: List[U8]) {
-	let t1 = st[1]
-	st.Set(1, st[5])
-	st.Set(5, st[9])
-	st.Set(9, st[13])
-	st.Set(13, t1)
-
-	let t2 = st[2]
-	let t6 = st[6]
-	st.Set(2, st[10])
-	st.Set(6, st[14])
-	st.Set(10, t2)
-	st.Set(14, t6)
-
-	let t15 = st[15]
-	st.Set(15, st[11])
-	st.Set(11, st[7])
-	st.Set(7, st[3])
-	st.Set(3, t15)
-}
-
-fun AesInvShiftRows(st: List[U8]) {
-	let t13 = st[13]
-	st.Set(13, st[9])
-	st.Set(9, st[5])
-	st.Set(5, st[1])
-	st.Set(1, t13)
-
-	let t2 = st[2]
-	let t6 = st[6]
-	st.Set(2, st[10])
-	st.Set(6, st[14])
-	st.Set(10, t2)
-	st.Set(14, t6)
-
-	let t3 = st[3]
-	st.Set(3, st[7])
-	st.Set(7, st[11])
-	st.Set(11, st[15])
-	st.Set(15, t3)
-}
-
-fun AesMixColumns(st: List[U8]) {
-	var c: I64 = 0
-	for c < 4 {
-		let off = c * 4
-		let a0 = st[off]
-		let a1 = st[off + 1]
-		let a2 = st[off + 2]
-		let a3 = st[off + 3]
-		let x0 = AesXtime(a0)
-		let x1 = AesXtime(a1)
-		let x2 = AesXtime(a2)
-		let x3 = AesXtime(a3)
-		st.Set(off, x0 ^ x1 ^ a1 ^ a2 ^ a3)
-		st.Set(off + 1, a0 ^ x1 ^ x2 ^ a2 ^ a3)
-		st.Set(off + 2, a0 ^ a1 ^ x2 ^ x3 ^ a3)
-		st.Set(off + 3, x0 ^ a0 ^ a1 ^ a2 ^ x3)
-		c += 1
+	fun SubBytes(var self) {
+		var i: I64 = 0
+		for i < 16 {
+			self.b.Set(i, AES_SBOX.ByteAt(self.b[i] as I64))
+			i += 1
+		}
 	}
-}
 
-fun AesInvMixColumns(st: List[U8]) {
-	var c: I64 = 0
-	for c < 4 {
-		let off = c * 4
-		let a0 = st[off]
-		let a1 = st[off + 1]
-		let a2 = st[off + 2]
-		let a3 = st[off + 3]
-		st.Set(off, AesGfMul(a0, 14 as U8) ^ AesGfMul(a1, 11 as U8) ^ AesGfMul(a2, 13 as U8) ^ AesGfMul(a3, 9 as U8))
-		st.Set(off + 1, AesGfMul(a0, 9 as U8) ^ AesGfMul(a1, 14 as U8) ^ AesGfMul(a2, 11 as U8) ^ AesGfMul(a3, 13 as U8))
-		st.Set(off + 2, AesGfMul(a0, 13 as U8) ^ AesGfMul(a1, 9 as U8) ^ AesGfMul(a2, 14 as U8) ^ AesGfMul(a3, 11 as U8))
-		st.Set(off + 3, AesGfMul(a0, 11 as U8) ^ AesGfMul(a1, 13 as U8) ^ AesGfMul(a2, 9 as U8) ^ AesGfMul(a3, 14 as U8))
-		c += 1
+	fun InvSubBytes(var self) {
+		var i: I64 = 0
+		for i < 16 {
+			self.b.Set(i, AES_INV_SBOX.ByteAt(self.b[i] as I64))
+			i += 1
+		}
+	}
+
+	fun ShiftRows(var self) {
+		let t1 = self.b[1]
+		self.b.Set(1, self.b[5])
+		self.b.Set(5, self.b[9])
+		self.b.Set(9, self.b[13])
+		self.b.Set(13, t1)
+
+		let t2 = self.b[2]
+		let t6 = self.b[6]
+		self.b.Set(2, self.b[10])
+		self.b.Set(6, self.b[14])
+		self.b.Set(10, t2)
+		self.b.Set(14, t6)
+
+		let t15 = self.b[15]
+		self.b.Set(15, self.b[11])
+		self.b.Set(11, self.b[7])
+		self.b.Set(7, self.b[3])
+		self.b.Set(3, t15)
+	}
+
+	fun InvShiftRows(var self) {
+		let t13 = self.b[13]
+		self.b.Set(13, self.b[9])
+		self.b.Set(9, self.b[5])
+		self.b.Set(5, self.b[1])
+		self.b.Set(1, t13)
+
+		let t2 = self.b[2]
+		let t6 = self.b[6]
+		self.b.Set(2, self.b[10])
+		self.b.Set(6, self.b[14])
+		self.b.Set(10, t2)
+		self.b.Set(14, t6)
+
+		let t3 = self.b[3]
+		self.b.Set(3, self.b[7])
+		self.b.Set(7, self.b[11])
+		self.b.Set(11, self.b[15])
+		self.b.Set(15, t3)
+	}
+
+	fun MixColumns(var self) {
+		var c: I64 = 0
+		for c < 4 {
+			let off = c * 4
+			let a0 = self.b[off]
+			let a1 = self.b[off + 1]
+			let a2 = self.b[off + 2]
+			let a3 = self.b[off + 3]
+			let x0 = AesXtime(a0)
+			let x1 = AesXtime(a1)
+			let x2 = AesXtime(a2)
+			let x3 = AesXtime(a3)
+			self.b.Set(off, x0 ^ x1 ^ a1 ^ a2 ^ a3)
+			self.b.Set(off + 1, a0 ^ x1 ^ x2 ^ a2 ^ a3)
+			self.b.Set(off + 2, a0 ^ a1 ^ x2 ^ x3 ^ a3)
+			self.b.Set(off + 3, x0 ^ a0 ^ a1 ^ a2 ^ x3)
+			c += 1
+		}
+	}
+
+	fun InvMixColumns(var self) {
+		var c: I64 = 0
+		for c < 4 {
+			let off = c * 4
+			let a0 = self.b[off]
+			let a1 = self.b[off + 1]
+			let a2 = self.b[off + 2]
+			let a3 = self.b[off + 3]
+			self.b.Set(off, AesGfMul(a0, 14 as U8) ^ AesGfMul(a1, 11 as U8) ^ AesGfMul(a2, 13 as U8) ^ AesGfMul(a3, 9 as U8))
+			self.b.Set(off + 1, AesGfMul(a0, 9 as U8) ^ AesGfMul(a1, 14 as U8) ^ AesGfMul(a2, 11 as U8) ^ AesGfMul(a3, 13 as U8))
+			self.b.Set(off + 2, AesGfMul(a0, 13 as U8) ^ AesGfMul(a1, 9 as U8) ^ AesGfMul(a2, 14 as U8) ^ AesGfMul(a3, 11 as U8))
+			self.b.Set(off + 3, AesGfMul(a0, 11 as U8) ^ AesGfMul(a1, 13 as U8) ^ AesGfMul(a2, 9 as U8) ^ AesGfMul(a3, 14 as U8))
+			c += 1
+		}
+	}
+
+	fun ToList(self) -> List[U8] {
+		let out: List[U8] = []
+		var i: I64 = 0
+		for i < 16 {
+			out.Push(self.b[i])
+			i += 1
+		}
+		out
+	}
+
+	fun WriteInto(self, dst: List[U8], dstOff: I64) {
+		var i: I64 = 0
+		for i < 16 {
+			dst.Set(dstOff + i, self.b[i])
+			i += 1
+		}
 	}
 }
 
@@ -187,8 +232,6 @@ pub struct AesCipher {
 	rk: List[U32]
 	rounds: I64
 	keySize: I64
-	sbox: List[U8]
-	invSbox: List[U8]
 }
 
 def AesCipher {
@@ -201,7 +244,6 @@ def AesCipher {
 		let nk = kLen / 4
 		let nr = nk + 6
 		let totalWords = 4 * (nr + 1)
-		let tables = AesBuildTables()
 
 		let w: List[U32] = []
 		var i: I64 = 0
@@ -214,92 +256,98 @@ def AesCipher {
 		for i < totalWords {
 			var temp = w[i - 1]
 			if i % nk == 0 {
-				temp = AesSubWord(tables.sbox, AesRotWord(temp)) ^ rcon as U32 << 24
+				temp = AesSubWord(AesRotWord(temp)) ^ rcon as U32 << 24
 				rcon = AesXtime(rcon)
 			} else if nk > 6 && i % nk == 4 {
-				temp = AesSubWord(tables.sbox, temp)
+				temp = AesSubWord(temp)
 			}
 			w.Push(w[i - nk] ^ temp)
 			i += 1
 		}
 
-		.Ok(AesCipher{
-			rk: w
-			rounds: nr
-			keySize: kLen
-			sbox: tables.sbox
-			invSbox: tables.invSbox
-		})
+		.Ok(AesCipher{ rk: w; rounds: nr; keySize: kLen })
 	}
 
 	/// Returns the number of AES rounds (`10`, `12`, or `14`).
-
 	pub fun Rounds(self) -> I64 {
 		self.rounds
 	}
 
 	/// Returns the key size in bytes (`16`, `24`, or `32`).
-
 	pub fun KeySize(self) -> I64 {
 		self.keySize
 	}
 
-	fun EncryptBlockAt(self, input: List[U8], off: I64) -> List[U8] {
-		let st: List[U8] = []
-		var i: I64 = 0
-		for i < 16 {
-			st.Push(input[off + i])
-			i += 1
-		}
-		AesAddRoundKey(st, self.rk, 0)
+	fun EncryptState(self, input: List[U8], off: I64) -> AesBlockState {
+		var st = AesBlockState.FromList(input, off)
+		st.AddRoundKey(self.rk, 0)
 		var r: I64 = 1
 		for r < self.rounds {
-			AesSubBytes(st, self.sbox)
-			AesShiftRows(st)
-			AesMixColumns(st)
-			AesAddRoundKey(st, self.rk, r)
+			st.SubBytes()
+			st.ShiftRows()
+			st.MixColumns()
+			st.AddRoundKey(self.rk, r)
 			r += 1
 		}
-		AesSubBytes(st, self.sbox)
-		AesShiftRows(st)
-		AesAddRoundKey(st, self.rk, self.rounds)
+		st.SubBytes()
+		st.ShiftRows()
+		st.AddRoundKey(self.rk, self.rounds)
 		st
 	}
 
-	fun DecryptBlockAt(self, input: List[U8], off: I64) -> List[U8] {
-		let st: List[U8] = []
-		var i: I64 = 0
-		for i < 16 {
-			st.Push(input[off + i])
-			i += 1
-		}
-		AesAddRoundKey(st, self.rk, self.rounds)
+	fun DecryptState(self, input: List[U8], off: I64) -> AesBlockState {
+		var st = AesBlockState.FromList(input, off)
+		st.AddRoundKey(self.rk, self.rounds)
 		var r = self.rounds - 1
 		for r >= 1 {
-			AesInvShiftRows(st)
-			AesSubBytes(st, self.invSbox)
-			AesAddRoundKey(st, self.rk, r)
-			AesInvMixColumns(st)
+			st.InvShiftRows()
+			st.InvSubBytes()
+			st.AddRoundKey(self.rk, r)
+			st.InvMixColumns()
 			r -= 1
 		}
-		AesInvShiftRows(st)
-		AesSubBytes(st, self.invSbox)
-		AesAddRoundKey(st, self.rk, 0)
+		st.InvShiftRows()
+		st.InvSubBytes()
+		st.AddRoundKey(self.rk, 0)
 		st
 	}
 
 	/// Encrypts a single 16-byte block under AES.
-
 	pub fun EncryptBlock(self, block: List[U8]) -> List[U8] ! String {
 		if block.Len() != 16 { return .Err("aes: block must be 16 bytes") }
-		.Ok(self.EncryptBlockAt(block, 0))
+		.Ok(self.EncryptState(block, 0).ToList())
 	}
 
 	/// Decrypts a single 16-byte block under AES.
-
 	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! String {
 		if block.Len() != 16 { return .Err("aes: block must be 16 bytes") }
-		.Ok(self.DecryptBlockAt(block, 0))
+		.Ok(self.DecryptState(block, 0).ToList())
+	}
+
+	/// Encrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
+	pub fun EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+		if srcOff < 0 || srcOff + 16 > src.Len() {
+			return .Err("aes: source slice out of bounds")
+		}
+		if dstOff < 0 || dstOff + 16 > dst.Len() {
+			return .Err("aes: destination slice out of bounds")
+		}
+		let st = self.EncryptState(src, srcOff)
+		st.WriteInto(dst, dstOff)
+		.Ok(.())
+	}
+
+	/// Decrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
+	pub fun DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+		if srcOff < 0 || srcOff + 16 > src.Len() {
+			return .Err("aes: source slice out of bounds")
+		}
+		if dstOff < 0 || dstOff + 16 > dst.Len() {
+			return .Err("aes: destination slice out of bounds")
+		}
+		let st = self.DecryptState(src, srcOff)
+		st.WriteInto(dst, dstOff)
+		.Ok(.())
 	}
 }
 
@@ -324,16 +372,21 @@ pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! S
 	let out: List[U8] = []
 	var off: I64 = 0
 	for off < data.Len() {
-		let ks = cipher.EncryptBlockAt(ctr, 0)
+		let ks = cipher.EncryptState(ctr, 0)
 		AesCtrInc128(ctr)
 		var i: I64 = 0
 		for i < 16 && off + i < data.Len() {
-			out.Push(data[off + i] ^ ks[i])
+			out.Push(data[off + i] ^ ks.b[i])
 			i += 1
 		}
 		off += 16
 	}
 	.Ok(out)
+}
+
+/// Alias for `AesCtrCrypt` matching the `*Xor` stream-cipher naming of `ChaCha20Xor`.
+pub fun AesCtrXor(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! String {
+	AesCtrCrypt(key, iv, data)
 }
 
 struct Gf128 {
@@ -343,6 +396,12 @@ struct Gf128 {
 
 fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
 	Gf128{ hi: ReadBeU64(buf, off); lo: ReadBeU64(buf, off + 8) }
+}
+
+fun Gf128FromState(st: AesBlockState) -> Gf128 {
+	let hi = st.b[0] as U64 << 56 | st.b[1] as U64 << 48 | st.b[2] as U64 << 40 | st.b[3] as U64 << 32 | st.b[4] as U64 << 24 | st.b[5] as U64 << 16 | st.b[6] as U64 << 8 | st.b[7] as U64
+	let lo = st.b[8] as U64 << 56 | st.b[9] as U64 << 48 | st.b[10] as U64 << 40 | st.b[11] as U64 << 32 | st.b[12] as U64 << 24 | st.b[13] as U64 << 16 | st.b[14] as U64 << 8 | st.b[15] as U64
+	Gf128{ hi: hi; lo: lo }
 }
 
 fun Gf128ToBytes(v: Gf128) -> List[U8] {
@@ -358,7 +417,6 @@ fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
 	var zLo: U64 = 0 as U64
 	var vHi = y.hi
 	var vLo = y.lo
-	let redPoly: U64 = 0xE100000000000000 as U64
 
 	var i: I64 = 0
 	for i < 128 {
@@ -370,7 +428,7 @@ fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
 		let lsb = vLo & 1 as U64
 		let rMask = 0 as U64 - lsb
 		vLo = vLo >> 1 | vHi << 63
-		vHi = vHi >> 1 ^ redPoly & rMask
+		vHi = vHi >> 1 ^ GCM_REDUCTION_POLY & rMask
 		i += 1
 	}
 	Gf128{ hi: zHi; lo: zLo }
@@ -385,17 +443,19 @@ fun GhashUpdateBytes(yIn: Gf128, h: Gf128, data: List[U8]) -> Gf128 {
 		off += 16
 	}
 	if off < data.Len() {
-		let tail: List[U8] = []
-		var i = off
-		for i < data.Len() {
-			tail.Push(data[i])
+		var hi: U64 = 0 as U64
+		var lo: U64 = 0 as U64
+		var i: I64 = 0
+		for off + i < data.Len() {
+			let b = data[off + i] as U64
+			if i < 8 {
+				hi = hi | b << (56 - i * 8) as U64
+			} else {
+				lo = lo | b << (120 - i * 8) as U64
+			}
 			i += 1
 		}
-		for tail.Len() < 16 {
-			tail.Push(0 as U8)
-		}
-		let blk = Gf128FromBytes(tail, 0)
-		y = Gf128Mul(Gf128{ hi: y.hi ^ blk.hi; lo: y.lo ^ blk.lo }, h)
+		y = Gf128Mul(Gf128{ hi: y.hi ^ hi; lo: y.lo ^ lo }, h)
 	}
 	y
 }
@@ -409,15 +469,17 @@ fun Ghash(h: Gf128, aad: List[U8], ct: List[U8]) -> Gf128 {
 	Gf128Mul(Gf128{ hi: y.hi ^ aadBits; lo: y.lo ^ ctBits }, h)
 }
 
-fun GcmInc32(ctr: List[U8]) -> List[U8] {
-	let out: List[U8] = []
-	var i: I64 = 0
-	for i < 12 {
-		out.Push(ctr[i])
-		i += 1
-	}
+fun GcmInc32InPlace(ctr: List[U8]) {
 	let c = ReadBeU32(ctr, 12) + 1 as U32
-	PushBeU32(out, c)
+	ctr.Set(12, (c >> 24 & 0xFF as U32) as U8)
+	ctr.Set(13, (c >> 16 & 0xFF as U32) as U8)
+	ctr.Set(14, (c >> 8 & 0xFF as U32) as U8)
+	ctr.Set(15, (c & 0xFF as U32) as U8)
+}
+
+fun GcmInc32Copy(ctr: List[U8]) -> List[U8] {
+	let out = SliceBytes(ctr, 0, 16)
+	GcmInc32InPlace(out)
 	out
 }
 
@@ -439,33 +501,20 @@ fun GcmComputeJ0(h: Gf128, nonce: List[U8]) -> List[U8] {
 
 fun GcmGctr(cipher: AesCipher, icb: List[U8], data: List[U8]) -> List[U8] {
 	let out: List[U8] = []
-	var ctr: List[U8] = []
-	for b in icb {
-		ctr.Push(b)
-	}
+	let ctr = SliceBytes(icb, 0, 16)
 	var off: I64 = 0
 	for off < data.Len() {
-		let ks = cipher.EncryptBlockAt(ctr, 0)
-		ctr = GcmInc32(ctr)
+		let ks = cipher.EncryptState(ctr, 0)
+		GcmInc32InPlace(ctr)
 		var i: I64 = 0
 		for i < 16 && off + i < data.Len() {
-			out.Push(data[off + i] ^ ks[i])
+			out.Push(data[off + i] ^ ks.b[i])
 			i += 1
 		}
 		off += 16
 	}
 	out
 }
-
-// NIST SP 800-38D §5.2.1.1: max plaintext is (2^32 - 2) * 16 bytes (68,719,476,704 bytes)
-const AES_GCM_MAX_PLAINTEXT_LEN: I64 = 68719476704
-
-// NIST SP 800-38D §5.2.1.1: max AAD byte length is 2^61 - 1 (bit length fits in U64)
-const AES_GCM_MAX_AAD_LEN: I64 = 2305843009213693951
-
-// Standard 96-bit (12-byte) AES-GCM nonce size used by SealRandom/OpenRandom
-const AES_GCM_NONCE_SIZE: I64 = 12
-const AES_GCM_TAG_SIZE: I64 = 16
 
 fun CheckAesGcmLengths(ptLen: I64, aadLen: I64) -> Unit ! String {
 	if ptLen < 0 || ptLen > AES_GCM_MAX_PLAINTEXT_LEN {
@@ -484,12 +533,11 @@ pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 	try CheckAesGcmLengths(plaintext.Len(), aad.Len())
 	let cipher = try AesCipher.New(key)
 	let zeroBlock = ZeroBytes(16)
-	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
-	let h = Gf128FromBytes(hBytes, 0)
+	let h = Gf128FromState(cipher.EncryptState(zeroBlock, 0))
 	let j0 = GcmComputeJ0(h, nonce)
-	let ct = GcmGctr(cipher, GcmInc32(j0), plaintext)
+	let ct = GcmGctr(cipher, GcmInc32Copy(j0), plaintext)
 	let s = Gf128ToBytes(Ghash(h, aad, ct))
-	let ej0 = cipher.EncryptBlockAt(j0, 0)
+	let ej0 = cipher.EncryptState(j0, 0)
 
 	let out: List[U8] = []
 	for b in ct {
@@ -497,7 +545,7 @@ pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 	}
 	var i: I64 = 0
 	for i < 16 {
-		out.Push(s[i] ^ ej0[i])
+		out.Push(s[i] ^ ej0.b[i])
 		i += 1
 	}
 	.Ok(out)
@@ -513,25 +561,24 @@ pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 	try CheckAesGcmLengths(ctLen, aad.Len())
 	let cipher = try AesCipher.New(key)
 	let zeroBlock = ZeroBytes(16)
-	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
-	let h = Gf128FromBytes(hBytes, 0)
+	let h = Gf128FromState(cipher.EncryptState(zeroBlock, 0))
 	let j0 = GcmComputeJ0(h, nonce)
 
 	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
 	let tag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
 
 	let s = Gf128ToBytes(Ghash(h, aad, ct))
-	let ej0 = cipher.EncryptBlockAt(j0, 0)
+	let ej0 = cipher.EncryptState(j0, 0)
 	let expectedTag: List[U8] = []
 	var i: I64 = 0
 	for i < 16 {
-		expectedTag.Push(s[i] ^ ej0[i])
+		expectedTag.Push(s[i] ^ ej0.b[i])
 		i += 1
 	}
 	if !ConstantTimeEqual(tag, expectedTag) {
 		return .Err("aes-gcm: authentication tag verification failed")
 	}
-	.Ok(GcmGctr(cipher, GcmInc32(j0), ct))
+	.Ok(GcmGctr(cipher, GcmInc32Copy(j0), ct))
 }
 
 /// Decrypts an AES-GCM payload produced by `AesGcmSealRandom` (`nonce(12) || ciphertext || tag(16)`).
