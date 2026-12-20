@@ -3,8 +3,6 @@
 //! Field arithmetic over `p = 2^255 - 19` uses radix-2^25.5 (10 signed 64-bit limbs)
 //! for overflow-free, constant-time pure-Lin execution without requiring 128-bit integers.
 
-import std.rand
-
 struct Fe {
 	l0: I64
 	l1: I64
@@ -540,6 +538,7 @@ pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
 	let pzEnd = FeCSwap(z2, z3, swap)
 	z2 = pzEnd.a
 
+	Zeroize(k)
 	let out = FeMul(x2, FeInvert(z2))
 	.Ok(FeToBytes(out))
 }
@@ -571,16 +570,11 @@ def X25519KeyPair {
 	pub fun SharedSecret(self, peerPublic: List[U8]) -> List[U8] ! String {
 		X25519SharedSecret(self.privateKey, peerPublic)
 	}
-}
 
-/// Generates a fresh X25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
-pub fun X25519GenerateKey() -> X25519KeyPair ! String {
-	let priv = match rand.RandomBytes(32) {
-		.Ok(bs) => bs
-		.Err(_) => return .Err("x25519: OS CSPRNG failed")
+	/// Overwrites the private key bytes in place with zeros.
+	pub fun Zeroize(self) {
+		Zeroize(self.privateKey)
 	}
-	let pubKey = try X25519Base(priv)
-	.Ok(X25519KeyPair{ privateKey: priv; publicKey: pubKey })
 }
 
 // ---------------------------------------------------------------------------
@@ -754,6 +748,14 @@ fun GeEqual(p: GeExtended, q: GeExtended) -> Bool {
 	FeEqual(FeMul(p.x, q.z), FeMul(q.x, p.z)) && FeEqual(FeMul(p.y, q.z), FeMul(q.y, p.z))
 }
 
+/// Returns `true` iff `p` lies in the 8-element small-order (torsion) subgroup (`[8]p == identity`).
+fun GeIsSmallOrder(p: GeExtended) -> Bool {
+	let p2 = GeDouble(p)
+	let p4 = GeDouble(p2)
+	let p8 = GeDouble(p4)
+	GeEqual(p8, GeIdentity())
+}
+
 fun GeToBytes(p: GeExtended) -> List[U8] {
 	let recip = FeInvert(p.z)
 	let x = FeMul(p.x, recip)
@@ -844,7 +846,8 @@ fun ScIsCanonical(s: List[U8]) -> Bool {
 /// Constant-time reduction of a little-endian multi-limb integer (32-bit limbs) modulo `L`.
 fun ScReduceWords(words: List[U64], totalBits: I64) -> List[U8] {
 	let lWords = Ed25519OrderWords()
-	let rem: List[U64] = [0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64]
+	var rem: Array[U64, 9] = Array.Zero()
+	var diff: Array[U64, 9] = Array.Zero()
 	let mask32: U64 = 0xFFFFFFFF as U64
 
 	var bit = totalBits - 1
@@ -860,19 +863,14 @@ fun ScReduceWords(words: List[U64], totalBits: I64) -> List[U8] {
 			i += 1
 		}
 
-		// diff = rem - L (with borrow)
-		let diff: List[U64] = []
+		// Branchless constant-time diff = rem - L (with arithmetic borrow)
 		var borrow: U64 = 0 as U64
 		i = 0
 		for i < 9 {
 			let sub = lWords[i] + borrow
-			if rem[i] < sub {
-				diff.Push(rem[i] + (1 as U64 << 32) - sub)
-				borrow = 1 as U64
-			} else {
-				diff.Push(rem[i] - sub)
-				borrow = 0 as U64
-			}
+			let raw = rem[i] - sub
+			borrow = raw >> 63
+			diff.Set(i, raw & mask32)
 			i += 1
 		}
 
@@ -976,6 +974,12 @@ def Ed25519KeyPair {
 	pub fun Sign(self, message: List[U8]) -> List[U8] ! String {
 		Ed25519Sign(self.seed, message)
 	}
+
+	/// Overwrites the seed and private key bytes in place with zeros.
+	pub fun Zeroize(self) {
+		Zeroize(self.seed)
+		Zeroize(self.privateKey)
+	}
 }
 
 /// Derives an RFC 8032 Ed25519 key pair deterministically from a 32-byte `seed`.
@@ -985,18 +989,11 @@ pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Ed25519KeyPair ! String {
 	let a = ClampEd25519Scalar(h)
 	let pubPoint = GeScalarMult(a, GeBasePoint())
 	let pubBytes = GeToBytes(pubPoint)
+	Zeroize(h)
+	Zeroize(a)
 	let seedCopy = SliceBytes(seed, 0, 32)
 	let privKey = ConcatBytes(seedCopy, pubBytes)
 	.Ok(Ed25519KeyPair{ seed: seedCopy; publicKey: pubBytes; privateKey: privKey })
-}
-
-/// Generates a fresh Ed25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
-pub fun Ed25519GenerateKey() -> Ed25519KeyPair ! String {
-	let seed = match rand.RandomBytes(32) {
-		.Ok(bs) => bs
-		.Err(_) => return .Err("ed25519: OS CSPRNG failed")
-	}
-	Ed25519KeyPairFromSeed(seed)
 }
 
 /// Signs `message` using RFC 8032 Ed25519.
@@ -1016,7 +1013,8 @@ pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> List[U8] !
 	var rHasher = Sha512Hasher.New()
 	rHasher.Write(prefix)
 	rHasher.Write(message)
-	let r = ScReduce64(rHasher.Finalize())
+	let rDigest = rHasher.Finalize()
+	let r = ScReduce64(rDigest)
 
 	// R = [r]B
 	let rBytes = GeToBytes(GeScalarMult(r, GeBasePoint()))
@@ -1030,13 +1028,20 @@ pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> List[U8] !
 
 	// S = (r + k * a) mod L
 	let sBytes = ScMulAdd(k, a, r)
+	Zeroize(seed)
+	Zeroize(h)
+	Zeroize(a)
+	Zeroize(prefix)
+	Zeroize(rDigest)
+	Zeroize(r)
 	.Ok(ConcatBytes(rBytes, sBytes))
 }
 
 /// Verifies an RFC 8032 Ed25519 `signature` (64 bytes) for `message` under `publicKey` (32 bytes).
 ///
-/// Enforces strict canonical encoding of both `publicKey` and `R`, strict `S < L` to prevent
-/// signature malleability, and exact group equation `[S]B == R + [k]A`.
+/// Enforces strict canonical encoding of both `publicKey` and `R`, rejects small-order
+/// (torsion) points for `publicKey` and `R`, enforces strict `S < L` to prevent
+/// signature malleability, and checks the exact group equation `[S]B == R + [k]A`.
 pub fun Ed25519Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool {
 	if publicKey.Len() != 32 || signature.Len() != 64 { return false }
 
@@ -1050,11 +1055,15 @@ pub fun Ed25519Verify(publicKey: List[U8], message: List[U8], signature: List[U8
 		.Err(_) => return false
 	}
 
+	if GeIsSmallOrder(pubPoint) { return false }
+
 	let rPoint = match GeFromBytes(rBytes) {
 
 		.Ok(pt) => pt
 		.Err(_) => return false
 	}
+
+	if GeIsSmallOrder(rPoint) { return false }
 
 	var kHasher = Sha512Hasher.New()
 	kHasher.Write(rBytes)

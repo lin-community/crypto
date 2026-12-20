@@ -73,6 +73,15 @@ pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool {
 	diff == 0 as U8
 }
 
+/// Overwrites every byte in `buf` with zero to clear sensitive key material from memory.
+pub fun Zeroize(buf: List[U8]) {
+	var i: I64 = 0
+	for i < buf.Len() {
+		buf.Set(i, 0 as U8)
+		i += 1
+	}
+}
+
 fun ZeroBytes(n: I64) -> List[U8] {
 	let out: List[U8] = []
 	var i: I64 = 0
@@ -577,7 +586,8 @@ pub fun Sha512String(s: String) -> List[U8] {
 
 /// Computes RFC 2104 HMAC-SHA256 (32-byte MAC).
 pub fun HmacSha256(key: List[U8], data: List[U8]) -> List[U8] {
-	let k0 = if key.Len() > 64 { Sha256(key) } else { key }
+	let hashedKey = key.Len() > 64
+	let k0 = if hashedKey { Sha256(key) } else { key }
 	let ipad: List[U8] = []
 	let opad: List[U8] = []
 	var i: I64 = 0
@@ -595,12 +605,20 @@ pub fun HmacSha256(key: List[U8], data: List[U8]) -> List[U8] {
 	var outer = Sha256Hasher.New()
 	outer.Write(opad)
 	outer.Write(innerHash)
-	outer.Finalize()
+	let out = outer.Finalize()
+	Zeroize(ipad)
+	Zeroize(opad)
+	Zeroize(innerHash)
+	if hashedKey {
+		Zeroize(k0)
+	}
+	out
 }
 
 /// Computes RFC 2104 HMAC-SHA512 (64-byte MAC).
 pub fun HmacSha512(key: List[U8], data: List[U8]) -> List[U8] {
-	let k0 = if key.Len() > 128 { Sha512(key) } else { key }
+	let hashedKey = key.Len() > 128
+	let k0 = if hashedKey { Sha512(key) } else { key }
 	let ipad: List[U8] = []
 	let opad: List[U8] = []
 	var i: I64 = 0
@@ -618,7 +636,14 @@ pub fun HmacSha512(key: List[U8], data: List[U8]) -> List[U8] {
 	var outer = Sha512Hasher.New()
 	outer.Write(opad)
 	outer.Write(innerHash)
-	outer.Finalize()
+	let out = outer.Finalize()
+	Zeroize(ipad)
+	Zeroize(opad)
+	Zeroize(innerHash)
+	if hashedKey {
+		Zeroize(k0)
+	}
+	out
 }
 
 /// RFC 5869 HKDF-Extract using HMAC-SHA256.
@@ -627,8 +652,9 @@ pub fun HkdfSha256Extract(salt: List[U8], ikm: List[U8]) -> List[U8] {
 	HmacSha256(actualSalt, ikm)
 }
 
-/// RFC 5869 HKDF-Expand using HMAC-SHA256 (`0 <= length <= 255 * 32`).
+/// RFC 5869 HKDF-Expand using HMAC-SHA256 (`prk.Len() >= 32`, `0 <= length <= 255 * 32`).
 pub fun HkdfSha256Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+	if prk.Len() < 32 { return .Err("hkdf-sha256: prk must be at least 32 bytes") }
 	if length < 0 || length > 255 * 32 {
 		return .Err("hkdf-sha256: invalid output length")
 	}
@@ -672,8 +698,9 @@ pub fun HkdfSha512Extract(salt: List[U8], ikm: List[U8]) -> List[U8] {
 	HmacSha512(actualSalt, ikm)
 }
 
-/// RFC 5869 HKDF-Expand using HMAC-SHA512 (`0 <= length <= 255 * 64`).
+/// RFC 5869 HKDF-Expand using HMAC-SHA512 (`prk.Len() >= 64`, `0 <= length <= 255 * 64`).
 pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+	if prk.Len() < 64 { return .Err("hkdf-sha512: prk must be at least 64 bytes") }
 	if length < 0 || length > 255 * 64 {
 		return .Err("hkdf-sha512: invalid output length")
 	}
@@ -711,15 +738,21 @@ pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 	HkdfSha512Expand(prk, info, length)
 }
 
-/// RFC 8018 PBKDF2-HMAC-SHA256 key derivation (`iterations >= 1`, `keyLen >= 0`).
+// RFC 8018 §5.2: dkLen <= (2^32 - 1) * hLen (32 bytes for SHA-256)
+const PBKDF2_SHA256_MAX_KEY_LEN: I64 = 4294967295 * 32
+
+/// RFC 8018 PBKDF2-HMAC-SHA256 key derivation (`iterations >= 1`, `0 <= keyLen <= (2^32 - 1) * 32`).
 pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, keyLen: I64) -> List[U8] ! String {
 	if iterations <= 0 { return .Err("pbkdf2: iterations must be >= 1") }
 	if keyLen < 0 { return .Err("pbkdf2: keyLen must be >= 0") }
+	if keyLen > PBKDF2_SHA256_MAX_KEY_LEN {
+		return .Err("pbkdf2: keyLen exceeds RFC 8018 limit (2^32 - 1) * 32")
+	}
 	if keyLen == 0 {
 		let empty: List[U8] = []
 		return .Ok(empty)
 	}
-	let blocks = (keyLen + 31) / 32
+	let blocks = (keyLen - 1) / 32 + 1
 	let out: List[U8] = []
 	var blk: I64 = 1
 	for blk <= blocks {
@@ -735,7 +768,9 @@ pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, ke
 		}
 		var iter: I64 = 1
 		for iter < iterations {
-			u = HmacSha256(password, u)
+			let nextU = HmacSha256(password, u)
+			Zeroize(u)
+			u = nextU
 			var j: I64 = 0
 			for j < 32 {
 				t.Set(j, t[j] ^ u[j])
@@ -743,11 +778,13 @@ pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, ke
 			}
 			iter += 1
 		}
+		Zeroize(u)
 		var k: I64 = 0
 		for k < 32 && out.Len() < keyLen {
 			out.Push(t[k])
 			k += 1
 		}
+		Zeroize(t)
 		blk += 1
 	}
 	.Ok(out)

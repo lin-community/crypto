@@ -652,3 +652,182 @@ fun TestEd25519Rfc8032VectorsAndStrictChecks(t: ^testing.Test) {
 		.Err(e) => t.Fail(e)
 	}
 }
+
+// ===========================================================================
+// 5. P0 Correctness & Security Regressions (CR-1 .. CR-5)
+// ===========================================================================
+
+@Test
+fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
+	// CR-1: Branchless ScReduceWords edge vectors (0, L-1, L, L+1, 2^512-1)
+	let zero64 = ZeroBytes(64)
+	t.Equal(BytesToHex(ScReduce64(zero64)), "0000000000000000000000000000000000000000000000000000000000000000")
+	let lBytes = MustHex(t, "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
+	let l64 = ConcatBytes(lBytes, ZeroBytes(32))
+	t.Equal(BytesToHex(ScReduce64(l64)), "0000000000000000000000000000000000000000000000000000000000000000")
+	let lMinus1 = MustHex(t, "ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
+	t.Equal(BytesToHex(ScReduce64(ConcatBytes(lMinus1, ZeroBytes(32)))), BytesToHex(lMinus1))
+	let lPlus1 = MustHex(t, "eed3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010")
+	t.Equal(BytesToHex(ScReduce64(ConcatBytes(lPlus1, ZeroBytes(32)))), "0100000000000000000000000000000000000000000000000000000000000000")
+
+	// CR-2: Ed25519 small-order (torsion) points must be rejected for both A and R
+	let identityPt = MustHex(t, "0100000000000000000000000000000000000000000000000000000000000000")
+	let order2Pt = MustHex(t, "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")
+	let order4PtA = MustHex(t, "0000000000000000000000000000000000000000000000000000000000000000")
+	let order4PtB = MustHex(t, "0000000000000000000000000000000000000000000000000000000000000080")
+	let order8PtA = MustHex(t, "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a")
+	let order8PtB = MustHex(t, "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa")
+	let zeroS = ZeroBytes(32)
+	let msg = StringToBytes("forged")
+	// Classic A = identity, R = identity, S = 0 forgery (satisfies [0]B == id + [k]id)
+	t.Assert(!Ed25519Verify(identityPt, msg, ConcatBytes(identityPt, zeroS)))
+	// Order-2 A = R, S = 0 (satisfies [0]B == R + [k]R when k is odd)
+	t.Assert(!Ed25519Verify(order2Pt, msg, ConcatBytes(order2Pt, zeroS)))
+	t.Assert(!Ed25519Verify(order4PtA, msg, ConcatBytes(order4PtA, zeroS)))
+	t.Assert(!Ed25519Verify(order4PtB, msg, ConcatBytes(order4PtB, zeroS)))
+	t.Assert(!Ed25519Verify(order8PtA, msg, ConcatBytes(order8PtA, zeroS)))
+	t.Assert(!Ed25519Verify(order8PtB, msg, ConcatBytes(order8PtB, zeroS)))
+	// Valid public key paired with small-order R must also fail
+	let validPub = MustHex(t, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+	t.Assert(!Ed25519Verify(validPub, msg, ConcatBytes(identityPt, zeroS)))
+	t.Assert(!Ed25519Verify(validPub, msg, ConcatBytes(order2Pt, zeroS)))
+
+	// CR-3: Zeroize helper & keypair Zeroize methods
+	let secret = RangeBytes(1, 33)
+	Zeroize(secret)
+	t.Assert(X25519IsAllZero(secret))
+	match X25519GenerateKey() {
+		.Ok(kp) => {
+			kp.Zeroize()
+			t.Assert(X25519IsAllZero(kp.privateKey))
+		}
+		.Err(e) => t.Fail(e)
+	}
+	match Ed25519KeyPairFromSeed(RepeatByte(0x42 as U8, 32)) {
+		.Ok(kp) => {
+			kp.Zeroize()
+			t.Assert(X25519IsAllZero(kp.seed))
+			t.Assert(X25519IsAllZero(kp.privateKey))
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// CR-4: Random-nonce AEAD helpers + wrong nonce length errors
+	let key32 = RangeBytes(0, 32)
+	let pt = StringToBytes("random-nonce authenticated payload")
+	let aad = StringToBytes("aad-context")
+
+	match AesGcmSealRandom(key32, pt, aad) {
+		.Ok(s1) => match AesGcmSealRandom(key32, pt, aad) {
+			.Ok(s2) => {
+				t.Assert(!ConstantTimeEqual(s1, s2))
+				match AesGcmOpenRandom(key32, s1, aad) {
+					.Ok(o1) => t.Equal(BytesToString(o1), "random-nonce authenticated payload")
+					.Err(e) => t.Fail(e)
+				}
+				match AesGcmOpenRandom(key32, s2, aad) {
+					.Ok(o2) => t.Equal(BytesToString(o2), "random-nonce authenticated payload")
+					.Err(e) => t.Fail(e)
+				}
+				match AesGcmOpenRandom(key32, ZeroBytes(27), aad) {
+					.Ok(_) => t.Fail("expected error on truncated AesGcmOpenRandom payload")
+					.Err(_) => {}
+				}
+			}
+			.Err(e) => t.Fail(e)
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	match ChaCha20Poly1305SealRandom(key32, pt, aad) {
+		.Ok(s1) => match ChaCha20Poly1305SealRandom(key32, pt, aad) {
+			.Ok(s2) => {
+				t.Assert(!ConstantTimeEqual(s1, s2))
+				match ChaCha20Poly1305OpenRandom(key32, s1, aad) {
+					.Ok(o1) => t.Equal(BytesToString(o1), "random-nonce authenticated payload")
+					.Err(e) => t.Fail(e)
+				}
+				match ChaCha20Poly1305OpenRandom(key32, ZeroBytes(27), aad) {
+					.Ok(_) => t.Fail("expected error on truncated ChaCha20Poly1305OpenRandom payload")
+					.Err(_) => {}
+				}
+			}
+			.Err(e) => t.Fail(e)
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	match XChaCha20Poly1305SealRandom(key32, pt, aad) {
+		.Ok(s1) => match XChaCha20Poly1305SealRandom(key32, pt, aad) {
+			.Ok(s2) => {
+				t.Assert(!ConstantTimeEqual(s1, s2))
+				match XChaCha20Poly1305OpenRandom(key32, s1, aad) {
+					.Ok(o1) => t.Equal(BytesToString(o1), "random-nonce authenticated payload")
+					.Err(e) => t.Fail(e)
+				}
+				match XChaCha20Poly1305OpenRandom(key32, ZeroBytes(39), aad) {
+					.Ok(_) => t.Fail("expected error on truncated XChaCha20Poly1305OpenRandom payload")
+					.Err(_) => {}
+				}
+			}
+			.Err(e) => t.Fail(e)
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// Wrong nonce lengths for ChaCha20-Poly1305 and XChaCha20-Poly1305
+	match ChaCha20Poly1305Seal(key32, ZeroBytes(11), pt, aad) {
+		.Ok(_) => t.Fail("expected error on 11-byte ChaCha20-Poly1305 nonce")
+		.Err(_) => {}
+	}
+	match ChaCha20Poly1305Open(key32, ZeroBytes(13), ZeroBytes(32), aad) {
+		.Ok(_) => t.Fail("expected error on 13-byte ChaCha20-Poly1305 nonce")
+		.Err(_) => {}
+	}
+	match XChaCha20Poly1305Seal(key32, ZeroBytes(12), pt, aad) {
+		.Ok(_) => t.Fail("expected error on 12-byte XChaCha20-Poly1305 nonce")
+		.Err(_) => {}
+	}
+	match XChaCha20Poly1305Open(key32, ZeroBytes(23), ZeroBytes(32), aad) {
+		.Ok(_) => t.Fail("expected error on 23-byte XChaCha20-Poly1305 nonce")
+		.Err(_) => {}
+	}
+
+	// CR-5: Input bounds checks (HKDF PRK len, PBKDF2 max keyLen, ChaCha20 U32 wrap, AES-GCM max len)
+	let empty: List[U8] = []
+	match HkdfSha256Expand(ZeroBytes(31), empty, 32) {
+		.Ok(_) => t.Fail("expected error on HKDF-SHA256 PRK < 32 bytes")
+		.Err(_) => {}
+	}
+	match HkdfSha512Expand(ZeroBytes(63), empty, 64) {
+		.Ok(_) => t.Fail("expected error on HKDF-SHA512 PRK < 64 bytes")
+		.Err(_) => {}
+	}
+	match Pbkdf2HmacSha256(StringToBytes("pw"), StringToBytes("salt"), 1, PBKDF2_SHA256_MAX_KEY_LEN + 1) {
+		.Ok(_) => t.Fail("expected error on PBKDF2 keyLen exceeding (2^32 - 1) * 32")
+		.Err(_) => {}
+	}
+	// ChaCha20 counter=0xFFFFFFFF allows 64 bytes (1 block) but rejects 65 bytes (wraps to 0)
+	let nonce12 = ZeroBytes(12)
+	match ChaCha20Xor(key32, 0xFFFFFFFF as U32, nonce12, ZeroBytes(64)) {
+		.Ok(out) => t.Equal(out.Len(), 64)
+		.Err(e) => t.Fail(e)
+	}
+	match ChaCha20Xor(key32, 0xFFFFFFFF as U32, nonce12, ZeroBytes(65)) {
+		.Ok(_) => t.Fail("expected ChaCha20Xor counter overflow error at 0xFFFFFFFF + 2 blocks")
+		.Err(_) => {}
+	}
+	// AES-GCM length check helper (NIST SP 800-38D 2^32 - 2 block limit)
+	match CheckAesGcmLengths(AES_GCM_MAX_PLAINTEXT_LEN, 0) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail(e)
+	}
+	match CheckAesGcmLengths(AES_GCM_MAX_PLAINTEXT_LEN + 1, 0) {
+		.Ok(_) => t.Fail("expected AES-GCM error for plaintext > (2^32 - 2) * 16")
+		.Err(_) => {}
+	}
+	match CheckAesGcmLengths(0, AES_GCM_MAX_AAD_LEN + 1) {
+		.Ok(_) => t.Fail("expected AES-GCM error for AAD > 2^61 - 1")
+		.Err(_) => {}
+	}
+}

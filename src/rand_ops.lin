@@ -1,0 +1,62 @@
+//! OS CSPRNG-backed key generation and random-nonce AEAD helpers.
+//!
+//! Gated to targets where `std.rand.RandomBytes` is available (Windows, Unix, WASI)
+//! so the rest of `crypto` compiles cleanly for `js-none` and `wasm32-none`.
+
+@file:When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)
+
+import std.rand
+
+/// Generates a fresh X25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
+pub fun X25519GenerateKey() -> X25519KeyPair ! String {
+	let priv = match rand.RandomBytes(32) {
+		.Ok(bs) => bs
+		.Err(_) => return .Err("x25519: OS CSPRNG failed")
+	}
+	let pubKey = try X25519Base(priv)
+	.Ok(X25519KeyPair{ privateKey: priv; publicKey: pubKey })
+}
+
+/// Generates a fresh Ed25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
+pub fun Ed25519GenerateKey() -> Ed25519KeyPair ! String {
+	let seed = match rand.RandomBytes(32) {
+		.Ok(bs) => bs
+		.Err(_) => return .Err("ed25519: OS CSPRNG failed")
+	}
+	let kp = try Ed25519KeyPairFromSeed(seed)
+	Zeroize(seed)
+	.Ok(kp)
+}
+
+/// Encrypts and authenticates `plaintext` under AES-GCM using a fresh 12-byte OS CSPRNG nonce.
+/// Returns `nonce(12) || ciphertext || tag(16)` for decryption with `AesGcmOpenRandom`.
+pub fun AesGcmSealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+	let nonce = match rand.RandomBytes(AES_GCM_NONCE_SIZE) {
+		.Ok(bs) => bs
+		.Err(_) => return .Err("aes-gcm: OS CSPRNG failed")
+	}
+	let sealed = try AesGcmSeal(key, nonce, plaintext, aad)
+	.Ok(ConcatBytes(nonce, sealed))
+}
+
+/// Encrypts and authenticates `plaintext` under ChaCha20-Poly1305 using a fresh 12-byte OS CSPRNG nonce.
+/// Returns `nonce(12) || ciphertext || tag(16)` for decryption with `ChaCha20Poly1305OpenRandom`.
+pub fun ChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+	let nonce = match rand.RandomBytes(CHACHA20_NONCE_SIZE) {
+		.Ok(bs) => bs
+		.Err(_) => return .Err("chacha20-poly1305: OS CSPRNG failed")
+	}
+	let sealed = try ChaCha20Poly1305Seal(key, nonce, plaintext, aad)
+	.Ok(ConcatBytes(nonce, sealed))
+}
+
+/// Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 using a fresh 24-byte OS CSPRNG nonce.
+/// Returns `nonce(24) || ciphertext || tag(16)` for decryption with `XChaCha20Poly1305OpenRandom`.
+pub fun XChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+	let nonce = match rand.RandomBytes(XCHACHA20_NONCE_SIZE) {
+		.Ok(bs) => bs
+		.Err(_) => return .Err("xchacha20-poly1305: OS CSPRNG failed")
+	}
+	let sealed = try XChaCha20Poly1305Seal(key, nonce, plaintext, aad)
+	.Ok(ConcatBytes(nonce, sealed))
+}

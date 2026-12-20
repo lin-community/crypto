@@ -457,10 +457,31 @@ fun GcmGctr(cipher: AesCipher, icb: List[U8], data: List[U8]) -> List[U8] {
 	out
 }
 
+// NIST SP 800-38D §5.2.1.1: max plaintext is (2^32 - 2) * 16 bytes (68,719,476,704 bytes)
+const AES_GCM_MAX_PLAINTEXT_LEN: I64 = 68719476704
+
+// NIST SP 800-38D §5.2.1.1: max AAD byte length is 2^61 - 1 (bit length fits in U64)
+const AES_GCM_MAX_AAD_LEN: I64 = 2305843009213693951
+
+// Standard 96-bit (12-byte) AES-GCM nonce size used by SealRandom/OpenRandom
+const AES_GCM_NONCE_SIZE: I64 = 12
+const AES_GCM_TAG_SIZE: I64 = 16
+
+fun CheckAesGcmLengths(ptLen: I64, aadLen: I64) -> Unit ! String {
+	if ptLen < 0 || ptLen > AES_GCM_MAX_PLAINTEXT_LEN {
+		return .Err("aes-gcm: plaintext exceeds NIST SP 800-38D 2^32 - 2 block limit")
+	}
+	if aadLen < 0 || aadLen > AES_GCM_MAX_AAD_LEN {
+		return .Err("aes-gcm: aad exceeds NIST SP 800-38D length limit")
+	}
+	.Ok(.())
+}
+
 /// Encrypts and authenticates `plaintext` under AES-128/192/256-GCM (NIST SP 800-38D).
 /// Supports arbitrary non-empty nonce lengths (with the 12-byte fast path) and returns `ciphertext || tag` (16-byte tag).
 pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
 	if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
+	try CheckAesGcmLengths(plaintext.Len(), aad.Len())
 	let cipher = try AesCipher.New(key)
 	let zeroBlock = ZeroBytes(16)
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
@@ -485,16 +506,17 @@ pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 /// Verifies the 16-byte authentication tag in constant time and decrypts AES-GCM `ciphertextWithTag`.
 pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
 	if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
-	if ciphertextWithTag.Len() < 16 {
+	if ciphertextWithTag.Len() < AES_GCM_TAG_SIZE {
 		return .Err("aes-gcm: ciphertext shorter than 16-byte authentication tag")
 	}
+	let ctLen = ciphertextWithTag.Len() - AES_GCM_TAG_SIZE
+	try CheckAesGcmLengths(ctLen, aad.Len())
 	let cipher = try AesCipher.New(key)
 	let zeroBlock = ZeroBytes(16)
 	let hBytes = cipher.EncryptBlockAt(zeroBlock, 0)
 	let h = Gf128FromBytes(hBytes, 0)
 	let j0 = GcmComputeJ0(h, nonce)
 
-	let ctLen = ciphertextWithTag.Len() - 16
 	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
 	let tag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
 
@@ -510,4 +532,14 @@ pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 		return .Err("aes-gcm: authentication tag verification failed")
 	}
 	.Ok(GcmGctr(cipher, GcmInc32(j0), ct))
+}
+
+/// Decrypts an AES-GCM payload produced by `AesGcmSealRandom` (`nonce(12) || ciphertext || tag(16)`).
+pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
+	if nonceAndCiphertextWithTag.Len() < AES_GCM_NONCE_SIZE + AES_GCM_TAG_SIZE {
+		return .Err("aes-gcm: sealed random payload shorter than 12-byte nonce + 16-byte tag")
+	}
+	let nonce = SliceBytes(nonceAndCiphertextWithTag, 0, AES_GCM_NONCE_SIZE)
+	let ctWithTag = SliceBytes(nonceAndCiphertextWithTag, AES_GCM_NONCE_SIZE, nonceAndCiphertextWithTag.Len())
+	AesGcmOpen(key, nonce, ctWithTag, aad)
 }
