@@ -71,10 +71,18 @@ let derived = try crypto.HkdfSha256(sharedA, crypto.StringToBytes("salt"), crypt
 
 ## Security Notes
 
-- **Nonce uniqueness**: Never reuse a `(key, nonce)` pair with `AesGcmSeal`, `AesCtrCrypt`, `ChaCha20Xor`, or `ChaCha20Poly1305Seal`. When generating random nonces without a counter, prefer `XChaCha20Poly1305Seal` (192-bit nonces).
+- **Nonce uniqueness**: Never reuse a `(key, nonce)` pair with `AesGcmSeal`, `AesCtrCrypt`, `ChaCha20Xor`, or `ChaCha20Poly1305Seal`. On platforms with OS CSPRNG support, prefer `AesGcmSealRandom` / `ChaCha20Poly1305SealRandom` / `XChaCha20Poly1305SealRandom` (paired with `*OpenRandom`) or `XChaCha20Poly1305Seal` with 192-bit random nonces.
+- **Key zeroization**: Sensitive scratch buffers inside HMAC, PBKDF2, ChaCha20-Poly1305, XChaCha20-Poly1305, X25519, and Ed25519 are overwritten with `Zeroize`; callers can also invoke `Zeroize(buf)` or `keyPair.Zeroize()` when done with key material.
 - **X25519 low-order points**: Use `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) when deriving shared secrets from untrusted peer public keys.
-- **Ed25519 strict verification**: `Ed25519Verify` rejects non-canonical `S >= L`, non-canonical `y >= 2^255 − 19`, and non-canonical `-0` encodings, and checks the exact group equation `[S]B == R + [k]A`.
-- **Side-channel scope**: Tag verification (`ConstantTimeEqual`), GHASH multiplication, Poly1305 final reduction, the X25519 Montgomery ladder, and Ed25519 scalar multiplication avoid secret-dependent control flow. However, table-based AES S-box lookups and pure-Lin arithmetic are not formally audited against hardware microarchitectural side channels (cache timing or power analysis).
+- **Ed25519 strict verification**: `Ed25519Verify` and `Ed25519VerifyStrict` reject non-canonical `S >= L`, non-canonical `y >= 2^255 − 19`, non-canonical `-0` encodings, and all 8 small-order (torsion) points for both the public key and `R`, and check the exact group equation `[S]B == R + [k]A`.
+- **Input limits**: `HkdfSha256Expand`/`HkdfSha512Expand` require PRK lengths `>= HashLen` (RFC 5869 §2.3), `Pbkdf2HmacSha256` enforces `keyLen <= (2^32 - 1) * 32` (RFC 8018 §5.2), `ChaCha20Xor` rejects 32-bit block counter wraparound, and `AesGcmSeal`/`AesGcmOpen` enforce the NIST SP 800-38D `(2^32 - 2) * 16` byte plaintext limit.
+- **Side-channel scope**: Tag verification (`ConstantTimeEqual`), GHASH multiplication, Poly1305 final reduction, the X25519 Montgomery ladder, and Ed25519 scalar multiplication / `ScReduceWords` avoid secret-dependent control flow. However, table-based AES S-box lookups and pure-Lin arithmetic are not formally audited against hardware microarchitectural side channels (cache timing or power analysis).
+
+## Supported Targets
+
+- **Full support (native & WASI)**: Linux, macOS, Windows, FreeBSD, Android, OpenHarmony, iOS, and `wasm32-wasi` (includes OS CSPRNG helpers `X25519GenerateKey`, `Ed25519GenerateKey`, and `*SealRandom`).
+- **Deterministic primitives (`js-none`, `wasm32-none`)**: All deterministic cryptographic primitives compile cleanly for `js-none` and `wasm32-none`; OS CSPRNG helpers in `src/rand_ops.lin` are conditionally excluded via `@file:When(...)`.
+- **Bare-metal (`--bare` / `@NoGC`)**: Not supported because the public API operates on GC-managed `List[U8]` and `String`.
 
 ## Verification & Testing
 
@@ -84,6 +92,7 @@ Run all quality gates locally:
 lin fmt --check
 lin check --deny-warnings
 lin test --no-cache
+lin bench
 ```
 
 Tests cross-verify bit-for-bit against official test vectors from NIST FIPS 197, NIST SP 800-38A/D, RFC 8439, draft-irtf-cfrg-xchacha, RFC 7748, RFC 8032, RFC 6234, RFC 4231, RFC 5869, and RFC 8018.

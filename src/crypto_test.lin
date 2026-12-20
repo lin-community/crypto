@@ -831,3 +831,226 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 		.Err(_) => {}
 	}
 }
+
+// ===========================================================================
+// 6. Extended Vectors, Edge Cases & Error Paths (CR-OPT-6)
+// ===========================================================================
+
+@Test
+fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
+	// Verify all 256 static AES S-box and inverse S-box entries against algebraic AesSboxByte
+	var sbIdx: I64 = 0
+	for sbIdx < 256 {
+		let expected = AesSboxByte(sbIdx as U8)
+		let got = AES_SBOX.ByteAt(sbIdx)
+		t.Assert(got == expected)
+		t.Assert(AES_INV_SBOX.ByteAt(got as I64) == sbIdx as U8)
+		sbIdx += 1
+	}
+
+	// RFC 4231 HMAC-SHA256 & HMAC-SHA512 Test Cases 4 and 5
+	let k4 = RangeBytes(1, 26)
+	let d4 = RepeatByte(0xcd as U8, 50)
+	t.Equal(BytesToHex(HmacSha256(k4, d4)), "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b")
+	t.Equal(BytesToHex(HmacSha512(k4, d4)), "b0ba465637458c6990e5a8c5f61d4af7e576d97ff94b872de76f8050361ee3dba91ca5c11aa25eb4d679275cc5788063a5f19741120c4f2de2adebeb10a298dd")
+
+	let k5 = RepeatByte(0x0c as U8, 20)
+	let d5 = StringToBytes("Test With Truncation")
+	t.Equal(BytesToHex(HmacSha256(k5, d5)), "a3b6167473100ee06e0c796c2955552bfa6f7c0a6a8aef8b93f860aab0cd20c5")
+	t.Equal(BytesToHex(HmacSha512(k5, d5)), "415fad6271580a531d4179bc891d87a650188707922a4fbb36663a1eb16da008711c5b50ddd0fc235084eb9d3364a1454fb2ef67cd1d29fe6773068ea266e96b")
+
+	// FIPS 180-4 long message: 1,000,000 repetitions of 'a' (streamed in 1000-byte chunks)
+	let chunkA = RepeatByte(b'a', 1000)
+	var h256Long = Sha256Hasher.New()
+	var h512Long = Sha512Hasher.New()
+	var rep: I64 = 0
+	for rep < 1000 {
+		h256Long.Write(chunkA)
+		h512Long.Write(chunkA)
+		rep += 1
+	}
+	t.Equal(h256Long.FinalizeHex(), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+	t.Equal(h512Long.FinalizeHex(), "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b")
+
+	// Streaming >256B non-aligned chunking equivalence
+	let msg600 = RangeBytes(0, 600)
+	var s256 = Sha256Hasher.New()
+	var s512 = Sha512Hasher.New()
+	s256.Write(SliceBytes(msg600, 0, 277))
+	s256.Write(SliceBytes(msg600, 277, 600))
+	s512.Write(SliceBytes(msg600, 0, 277))
+	s512.Write(SliceBytes(msg600, 277, 600))
+	t.Equal(s256.FinalizeHex(), Sha256Hex(msg600))
+	t.Equal(s512.FinalizeHex(), Sha512Hex(msg600))
+
+	// HKDF-SHA512 Extract (empty & non-empty salt) and Expand zero/negative lengths
+	let empty: List[U8] = []
+	let ikm1 = RepeatByte(0x0b as U8, 22)
+	let salt1 = MustHex(t, "000102030405060708090a0b0c")
+	t.Equal(BytesToHex(HkdfSha512Extract(empty, ikm1)), "fd200c4987ac491313bd4a2a13287121247239e11c9ef82802044b66ef357e5b194498d0682611382348572a7b1611de54764094286320578a863f36562b0df6")
+	t.Equal(BytesToHex(HkdfSha512Extract(salt1, ikm1)), "665799823737ded04a88e47e54a5890bb2c3d247c7a4254a8e61350723590a26c36238127d8661b88cf80ef802d57e2f7cebcf1e00e083848be19929c61b4237")
+	match HkdfSha256Expand(ZeroBytes(32), empty, 0) {
+		.Ok(okm) => t.Equal(okm.Len(), 0)
+		.Err(e) => t.Fail(e)
+	}
+	match HkdfSha256Expand(ZeroBytes(32), empty, -1) {
+		.Ok(_) => t.Fail("expected error for negative HKDF-SHA256 length")
+		.Err(_) => {}
+	}
+	match HkdfSha512Expand(ZeroBytes(64), empty, 0) {
+		.Ok(okm) => t.Equal(okm.Len(), 0)
+		.Err(e) => t.Fail(e)
+	}
+	match HkdfSha512Expand(ZeroBytes(64), empty, -1) {
+		.Ok(_) => t.Fail("expected error for negative HKDF-SHA512 length")
+		.Err(_) => {}
+	}
+
+	// PBKDF2 keyLen == 0 and negative keyLen
+	let pw = StringToBytes("pw")
+	match Pbkdf2HmacSha256(pw, salt1, 1, 0) {
+		.Ok(dk) => t.Equal(dk.Len(), 0)
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(pw, salt1, 1, -5) {
+		.Ok(_) => t.Fail("expected error for negative PBKDF2 keyLen")
+		.Err(_) => {}
+	}
+
+	// Poly1305 empty message (tag equals s = key[16..32])
+	let polyKey = MustHex(t, "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+	match Poly1305Mac(polyKey, empty) {
+		.Ok(tag) => t.Equal(BytesToHex(tag), "0103808afb0db2fd4abff6af4149f51b")
+		.Err(e) => t.Fail(e)
+	}
+	match Poly1305Mac(ZeroBytes(31), empty) {
+		.Ok(_) => t.Fail("expected error for 31-byte Poly1305 key")
+		.Err(_) => {}
+	}
+
+	// AES EncryptBlockInto / DecryptBlockInto, AesCtrXor & invalid parameters
+	let aesKey = MustHex(t, "000102030405060708090a0b0c0d0e0f")
+	let aesPt = MustHex(t, "00112233445566778899aabbccddeeff")
+	match AesCipher.New(aesKey) {
+		.Ok(c) => {
+			let dst = ZeroBytes(16)
+			match c.EncryptBlockInto(dst, 0, aesPt, 0) {
+				.Ok(_) => {
+					t.Equal(BytesToHex(dst), "69c4e0d86a7b0430d8cdb78070b4c55a")
+					let dec = ZeroBytes(16)
+					match c.DecryptBlockInto(dec, 0, dst, 0) {
+						.Ok(_) => t.Equal(BytesToHex(dec), BytesToHex(aesPt))
+						.Err(e) => t.Fail(e)
+					}
+				}
+				.Err(e) => t.Fail(e)
+			}
+			match c.EncryptBlock(ZeroBytes(15)) {
+				.Ok(_) => t.Fail("expected error on 15-byte AES block")
+				.Err(_) => {}
+			}
+			match c.DecryptBlock(ZeroBytes(17)) {
+				.Ok(_) => t.Fail("expected error on 17-byte AES block")
+				.Err(_) => {}
+			}
+			match c.EncryptBlockInto(ZeroBytes(15), 0, aesPt, 0) {
+				.Ok(_) => t.Fail("expected error on short dst in EncryptBlockInto")
+				.Err(_) => {}
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+	match AesCtrXor(aesKey, ZeroBytes(16), StringToBytes("hello")) {
+		.Ok(ct) => match AesCtrXor(aesKey, ZeroBytes(16), ct) {
+			.Ok(pt) => t.Equal(BytesToString(pt), "hello")
+			.Err(e) => t.Fail(e)
+		}
+		.Err(e) => t.Fail(e)
+	}
+	match AesCtrCrypt(aesKey, ZeroBytes(15), empty) {
+		.Ok(_) => t.Fail("expected error on 15-byte AES-CTR IV")
+		.Err(_) => {}
+	}
+
+	// AES-GCM non-12-byte nonce + empty plaintext round-trip
+	let nonce8 = MustHex(t, "cafebabefacedbad")
+	let aad = StringToBytes("non-12-empty-pt")
+	match AesGcmSeal(aesKey, nonce8, empty, aad) {
+		.Ok(sealed) => {
+			t.Equal(sealed.Len(), 16)
+			match AesGcmOpen(aesKey, nonce8, sealed, aad) {
+				.Ok(opened) => t.Equal(opened.Len(), 0)
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+
+	// ChaCha20Block, HChaCha20, X25519, Ed25519 invalid parameter error paths
+	match ChaCha20Block(ZeroBytes(31), 0 as U32, ZeroBytes(12)) {
+		.Ok(_) => t.Fail("expected error on 31-byte ChaCha20Block key")
+		.Err(_) => {}
+	}
+	match ChaCha20Block(ZeroBytes(32), 0 as U32, ZeroBytes(11)) {
+		.Ok(_) => t.Fail("expected error on 11-byte ChaCha20Block nonce")
+		.Err(_) => {}
+	}
+	match HChaCha20(ZeroBytes(31), ZeroBytes(16)) {
+		.Ok(_) => t.Fail("expected error on 31-byte HChaCha20 key")
+		.Err(_) => {}
+	}
+	match HChaCha20(ZeroBytes(32), ZeroBytes(15)) {
+		.Ok(_) => t.Fail("expected error on 15-byte HChaCha20 nonce")
+		.Err(_) => {}
+	}
+	match X25519(ZeroBytes(31), ZeroBytes(32)) {
+		.Ok(_) => t.Fail("expected error on 31-byte X25519 scalar")
+		.Err(_) => {}
+	}
+	match X25519(ZeroBytes(32), ZeroBytes(31)) {
+		.Ok(_) => t.Fail("expected error on 31-byte X25519 u-coordinate")
+		.Err(_) => {}
+	}
+	match Ed25519KeyPairFromSeed(ZeroBytes(31)) {
+		.Ok(_) => t.Fail("expected error on 31-byte Ed25519 seed")
+		.Err(_) => {}
+	}
+	match Ed25519Sign(ZeroBytes(31), empty) {
+		.Ok(_) => t.Fail("expected error on 31-byte Ed25519 signing key")
+		.Err(_) => {}
+	}
+
+	// Ed25519 off-curve point (y = 2 has no square root x over GF(2^255 - 19)) & Ed25519VerifyStrict
+	let offCurve = ZeroBytes(32)
+	offCurve.Set(0, 2 as U8)
+	let dummySig = ZeroBytes(64)
+	t.Assert(!Ed25519Verify(offCurve, empty, dummySig))
+	match Ed25519VerifyStrict(offCurve, empty, dummySig) {
+		.Ok(_) => t.Fail("expected Ed25519VerifyStrict error on off-curve public key")
+		.Err(_) => {}
+	}
+
+	// KeyPair accessor methods
+	match Ed25519KeyPairFromSeed(RepeatByte(0x11 as U8, 32)) {
+		.Ok(kp) => {
+			t.Equal(kp.Seed().Len(), 32)
+			t.Equal(kp.PublicKey().Len(), 32)
+			t.Equal(kp.PrivateKey().Len(), 64)
+			match kp.Sign(StringToBytes("strict-ok")) {
+				.Ok(sig) => match Ed25519VerifyStrict(kp.PublicKey(), StringToBytes("strict-ok"), sig) {
+					.Ok(_) => {}
+					.Err(e) => t.Fail(e)
+				}
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+	match X25519GenerateKey() {
+		.Ok(kp) => {
+			t.Equal(kp.PublicKey().Len(), 32)
+			t.Equal(kp.PrivateKey().Len(), 32)
+		}
+		.Err(e) => t.Fail(e)
+	}
+}

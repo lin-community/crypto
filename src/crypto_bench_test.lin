@@ -1,0 +1,75 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun BenchPayload(n: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < n {
+		out.Push((i * 31 + 7 & 0xFF) as U8)
+		i += 1
+	}
+	out
+}
+
+@Bench
+fun BenchSha256_1KB(b: ^testing.Bench) {
+	let data = BenchPayload(1024)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(Sha256(data)) })
+}
+
+@Bench
+fun BenchSha256_64KB(b: ^testing.Bench) {
+	let data = BenchPayload(65536)
+	b.SetBytes(65536)
+	b.Iter(() => { b.Keep(Sha256(data)) })
+}
+
+@Bench
+fun BenchAes256GcmSeal_1KB(b: ^testing.Bench) {
+	let key = BenchPayload(32)
+	let nonce = BenchPayload(12)
+	let pt = BenchPayload(1024)
+	let aad = BenchPayload(16)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(AesGcmSeal(key, nonce, pt, aad)) })
+}
+
+@Bench
+fun BenchChaCha20Poly1305Seal_1KB(b: ^testing.Bench) {
+	let key = BenchPayload(32)
+	let nonce = BenchPayload(12)
+	let pt = BenchPayload(1024)
+	let aad = BenchPayload(16)
+	b.SetBytes(1024)
+	b.Iter(() => { b.Keep(ChaCha20Poly1305Seal(key, nonce, pt, aad)) })
+}
+
+@Bench
+fun BenchX25519Base(b: ^testing.Bench) {
+	let scalar = BenchPayload(32)
+	b.Iter(() => { b.Keep(X25519Base(scalar)) })
+}
+
+@Bench
+fun BenchEd25519Sign(b: ^testing.Bench) {
+	let seed = BenchPayload(32)
+	let msg = BenchPayload(64)
+	b.Iter(() => { b.Keep(Ed25519Sign(seed, msg)) })
+}
+
+@Bench
+fun BenchEd25519Verify(b: ^testing.Bench) {
+	let seed = BenchPayload(32)
+	let msg = BenchPayload(64)
+	let kp = match Ed25519KeyPairFromSeed(seed) {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	let sig = match kp.Sign(msg) {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	b.Iter(() => { b.Keep(Ed25519Verify(kp.publicKey, msg, sig)) })
+}
