@@ -8,3 +8,4 @@ description_zh = "纯 Lin 现代密码学原语库，涵盖 AES-128/192/256-GCM�
 license = "Apache-2.0"
 
 [dependencies]
+"lin-community/hmac" = "0.1.3"

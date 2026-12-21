@@ -1,6 +1,6 @@
 # crypto
 
-Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaCha20-Poly1305**, **XChaCha20-Poly1305**, **X25519**, **Ed25519**, **SHA-256/384/512**, **HMAC**, **HKDF**, and **PBKDF2** with zero external dependencies and zero FFI (`[pure]`).
+Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaCha20-Poly1305**, **XChaCha20-Poly1305**, **X25519**, **Ed25519**, **SHA-256/384/512**, **HMAC**, **HKDF**, and **PBKDF2** with zero third-party dependencies and zero FFI (`[pure]`). It is pure Lin and depends only on the pure-Lin `lin-community/hmac` 0.1.3 package for SHA-2/HMAC/HKDF.
 
 ## Features & Standards
 
@@ -21,13 +21,14 @@ Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaC
   - Extended twisted Edwards coordinates `(X, Y, Z, T)` with complete unified addition and constant-time scalar multiplication
   - `Ed25519KeyPairFromSeed`, `Ed25519GenerateKey`, `Ed25519Sign` (32-byte seed or 64-byte private key), and `Ed25519Verify` (strict canonical `S < L` and `y < p` checks preventing malleability)
 - **Hashes, MACs, KDFs & Utilities (FIPS 180-4, RFC 6234, RFC 2104, RFC 5869, RFC 8018)** — `src/kdf.lin`
+  - SHA-2, HMAC, and HKDF are thin wrappers over the published pure-Lin `lin-community/hmac` 0.1.3 package (single audited implementation; all existing `crypto` API names, signatures, and error strings are preserved; `Sha*Hasher.Write`/`WriteString` map to `hmac` `Update`/`UpdateString` with non-destructive `Finalize`/`FinalizeHex` and `Reset`)
   - `Sha256` / `Sha256Hex` / `Sha256String` / streaming `Sha256Hasher`
   - `Sha384` / `Sha384Hex` / `Sha384String` / streaming `Sha384Hasher`
   - `Sha512` / `Sha512Hex` / `Sha512String` / streaming `Sha512Hasher`
   - `HmacSha256` / `HmacSha384` (`HmacSha384Bytes`) / `HmacSha512`
   - `HkdfSha256Extract` / `HkdfSha256Expand` / `HkdfSha256`, `HkdfSha384Extract` / `HkdfSha384Expand` / `HkdfSha384`, and `HkdfSha512Extract` / `HkdfSha512Expand` / `HkdfSha512`
-  - `Pbkdf2HmacSha256`
-  - `ConstantTimeEqual`, `StringToBytes`, `BytesToString`, `BytesToHex`, `HexToBytes`
+  - `Pbkdf2HmacSha256` (local RFC 8018 loop over `hmac.HmacSha256Bytes`, preserving iteration/dkLen validation, output, and zeroization)
+  - `ConstantTimeEqual`, `Zeroize`, `StringToBytes`, `BytesToString`, `BytesToHex`, `HexToBytes`
 
 ## Installation
 
@@ -74,7 +75,7 @@ let derived = try crypto.HkdfSha256(sharedA, crypto.StringToBytes("salt"), crypt
 ## Security Notes
 
 - **Nonce uniqueness**: Never reuse a `(key, nonce)` pair with `AesGcmSeal`, `AesCtrCrypt`, `ChaCha20Xor`, or `ChaCha20Poly1305Seal`. On platforms with OS CSPRNG support, prefer `AesGcmSealRandom` / `ChaCha20Poly1305SealRandom` / `XChaCha20Poly1305SealRandom` (paired with `*OpenRandom`) or `XChaCha20Poly1305Seal` with 192-bit random nonces.
-- **Key zeroization**: Sensitive scratch buffers inside HMAC, PBKDF2, ChaCha20-Poly1305, XChaCha20-Poly1305, X25519, and Ed25519 are overwritten with `Zeroize`; callers can also invoke `Zeroize(buf)` or `keyPair.Zeroize()` when done with key material.
+- **Key zeroization**: Sensitive scratch buffers inside PBKDF2, ChaCha20-Poly1305, XChaCha20-Poly1305, X25519, and Ed25519 are overwritten with `Zeroize`; HMAC key-derived pads are cleared by `lin-community/hmac` 0.1.3 after absorption; callers can also invoke `Zeroize(buf)` or `keyPair.Zeroize()` when done with key material.
 - **Key pair fields (0.1.x compatibility)**: `X25519KeyPair.privateKey` and `Ed25519KeyPair.seed`/`privateKey` remain `pub` fields so existing callers keep compiling; `PrivateKey()`/`Seed()`/`PublicKey()` return defensive copies, and callers should avoid retaining or printing raw key fields and call `Zeroize()` when finished.
 - **X25519 low-order points**: Use `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) when deriving shared secrets from untrusted peer public keys.
 - **Ed25519 strict verification**: `Ed25519Verify` and `Ed25519VerifyStrict` reject non-canonical `S >= L`, non-canonical `y >= 2^255 − 19`, non-canonical `-0` encodings, and all 8 small-order (torsion) points for both the public key and `R`, and check the exact group equation `[S]B == R + [k]A`.

@@ -1297,3 +1297,131 @@ fun TestAesGcmCipherReusableStateAndBounds(t: ^testing.Test) {
 		.Err(_) => {}
 	}
 }
+
+// ===========================================================================
+// 8. Thin-wrapper parity & preserved error contracts (crypto 0.1.5 / hmac 0.1.3)
+// ===========================================================================
+
+@Test
+fun TestHmacWrapperParityAndErrorContracts(t: ^testing.Test) {
+	let lengths: List[I64] = [0, 1, 55, 56, 63, 64, 65, 111, 112, 113, 127, 128, 129, 255, 256, 257, 600]
+	for n in lengths {
+		let bin = RangeBytes(0, n)
+		let ascii = BytesToString(RepeatByte(b'a', n))
+
+		// Write (binary) parity with one-shot List[U8] helpers and streaming Finalize bytes
+		var h256 = Sha256Hasher.New()
+		var h384 = Sha384Hasher.New()
+		var h512 = Sha512Hasher.New()
+		h256.Write(bin)
+		h384.Write(bin)
+		h512.Write(bin)
+		t.Equal(BytesToHex(h256.Finalize()), BytesToHex(Sha256(bin)))
+		t.Equal(BytesToHex(h384.Finalize()), BytesToHex(Sha384(bin)))
+		t.Equal(BytesToHex(h512.Finalize()), BytesToHex(Sha512(bin)))
+		t.Equal(h256.FinalizeHex(), Sha256Hex(bin))
+		t.Equal(h384.FinalizeHex(), Sha384Hex(bin))
+		t.Equal(h512.FinalizeHex(), Sha512Hex(bin))
+
+		// WriteString parity with String one-shot helpers
+		var s256 = Sha256Hasher.New()
+		var s384 = Sha384Hasher.New()
+		var s512 = Sha512Hasher.New()
+		s256.WriteString(ascii)
+		s384.WriteString(ascii)
+		s512.WriteString(ascii)
+		t.Equal(BytesToHex(s256.Finalize()), BytesToHex(Sha256String(ascii)))
+		t.Equal(BytesToHex(s384.Finalize()), BytesToHex(Sha384String(ascii)))
+		t.Equal(BytesToHex(s512.Finalize()), BytesToHex(Sha512String(ascii)))
+		t.Equal(s256.FinalizeHex(), BytesToHex(Sha256String(ascii)))
+		t.Equal(s384.FinalizeHex(), BytesToHex(Sha384String(ascii)))
+		t.Equal(s512.FinalizeHex(), BytesToHex(Sha512String(ascii)))
+	}
+
+	// Finalize is non-destructive and Reset restores reusable initial state
+	var f256 = Sha256Hasher.New()
+	var f384 = Sha384Hasher.New()
+	var f512 = Sha512Hasher.New()
+	f256.WriteString("ab")
+	f384.WriteString("ab")
+	f512.WriteString("ab")
+	t.Equal(f256.FinalizeHex(), Sha256Hex(StringToBytes("ab")))
+	t.Equal(f384.FinalizeHex(), Sha384Hex(StringToBytes("ab")))
+	t.Equal(f512.FinalizeHex(), Sha512Hex(StringToBytes("ab")))
+	f256.WriteString("c")
+	f384.WriteString("c")
+	f512.WriteString("c")
+	t.Equal(f256.FinalizeHex(), Sha256Hex(StringToBytes("abc")))
+	t.Equal(f384.FinalizeHex(), Sha384Hex(StringToBytes("abc")))
+	t.Equal(f512.FinalizeHex(), Sha512Hex(StringToBytes("abc")))
+	f256.Reset()
+	f384.Reset()
+	f512.Reset()
+	f256.WriteString("abc")
+	f384.WriteString("abc")
+	f512.WriteString("abc")
+	t.Equal(f256.FinalizeHex(), Sha256Hex(StringToBytes("abc")))
+	t.Equal(f384.FinalizeHex(), Sha384Hex(StringToBytes("abc")))
+	t.Equal(f512.FinalizeHex(), Sha512Hex(StringToBytes("abc")))
+
+	// Preserved crypto HKDF error strings (not hmac's generic messages)
+	let empty: List[U8] = []
+	match HkdfSha256Expand(ZeroBytes(31), empty, 32) {
+		.Ok(_) => t.Fail("expected HKDF-SHA256 short-PRK error")
+		.Err(e) => t.Equal(e, "hkdf-sha256: prk must be at least 32 bytes")
+	}
+	match HkdfSha256Expand(ZeroBytes(32), empty, -1) {
+		.Ok(_) => t.Fail("expected HKDF-SHA256 negative-length error")
+		.Err(e) => t.Equal(e, "hkdf-sha256: invalid output length")
+	}
+	match HkdfSha256Expand(ZeroBytes(32), empty, 255 * 32 + 1) {
+		.Ok(_) => t.Fail("expected HKDF-SHA256 max-length error")
+		.Err(e) => t.Equal(e, "hkdf-sha256: invalid output length")
+	}
+	match HkdfSha384Expand(ZeroBytes(47), empty, 48) {
+		.Ok(_) => t.Fail("expected HKDF-SHA384 short-PRK error")
+		.Err(e) => t.Equal(e, "hkdf-sha384: prk must be at least 48 bytes")
+	}
+	match HkdfSha384Expand(ZeroBytes(48), empty, 255 * 48 + 1) {
+		.Ok(_) => t.Fail("expected HKDF-SHA384 max-length error")
+		.Err(e) => t.Equal(e, "hkdf-sha384: invalid output length")
+	}
+	match HkdfSha512Expand(ZeroBytes(63), empty, 64) {
+		.Ok(_) => t.Fail("expected HKDF-SHA512 short-PRK error")
+		.Err(e) => t.Equal(e, "hkdf-sha512: prk must be at least 64 bytes")
+	}
+	match HkdfSha512Expand(ZeroBytes(64), empty, 255 * 64 + 1) {
+		.Ok(_) => t.Fail("expected HKDF-SHA512 max-length error")
+		.Err(e) => t.Equal(e, "hkdf-sha512: invalid output length")
+	}
+
+	// Preserved PBKDF2 error strings
+	match Pbkdf2HmacSha256(StringToBytes("pw"), empty, 0, 32) {
+		.Ok(_) => t.Fail("expected PBKDF2 iterations error")
+		.Err(e) => t.Equal(e, "pbkdf2: iterations must be >= 1")
+	}
+	match Pbkdf2HmacSha256(StringToBytes("pw"), empty, 1, -1) {
+		.Ok(_) => t.Fail("expected PBKDF2 negative keyLen error")
+		.Err(e) => t.Equal(e, "pbkdf2: keyLen must be >= 0")
+	}
+	match Pbkdf2HmacSha256(StringToBytes("pw"), empty, 1, PBKDF2_SHA256_MAX_KEY_LEN + 1) {
+		.Ok(_) => t.Fail("expected PBKDF2 keyLen limit error")
+		.Err(e) => t.Equal(e, "pbkdf2: keyLen exceeds RFC 8018 limit (2^32 - 1) * 32")
+	}
+
+	// Preserved hex helper error strings and ConstantTimeEqual/Zeroize behavior
+	match HexToBytes("abc") {
+		.Ok(_) => t.Fail("expected odd-length hex error")
+		.Err(e) => t.Equal(e, "crypto: odd-length hex string")
+	}
+	match HexToBytes("zz") {
+		.Ok(_) => t.Fail("expected invalid hex error")
+		.Err(e) => t.Equal(e, "crypto: invalid hex character")
+	}
+	let secret = RangeBytes(1, 33)
+	Zeroize(secret)
+	t.Assert(X25519IsAllZero(secret))
+	let tag = HmacSha256(RepeatByte(0x0b as U8, 20), StringToBytes("Hi There"))
+	t.Assert(ConstantTimeEqual(tag, HmacSha256(RepeatByte(0x0b as U8, 20), StringToBytes("Hi There"))))
+	t.Assert(!ConstantTimeEqual(tag, FlipBit(tag, 31, 1 as U8)))
+}
