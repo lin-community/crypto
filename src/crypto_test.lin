@@ -1425,3 +1425,156 @@ fun TestHmacWrapperParityAndErrorContracts(t: ^testing.Test) {
 	t.Assert(ConstantTimeEqual(tag, HmacSha256(RepeatByte(0x0b as U8, 20), StringToBytes("Hi There"))))
 	t.Assert(!ConstantTimeEqual(tag, FlipBit(tag, 31, 1 as U8)))
 }
+
+// ===========================================================================
+// 9. Public GF(2^128) / GHASH helpers (crypto 0.1.6)
+// ===========================================================================
+
+@Test
+fun TestPublicGf128HelpersAndTableParity(t: ^testing.Test) {
+	// Big-endian 16-byte round-trip at offset 0 and non-zero offset
+	let raw = MustHex(t, "000102030405060708090a0b0c0d0e0f")
+	let v = Gf128FromBytes(raw, 0)
+	t.Equal(v.hi, 0x0001020304050607 as U64)
+	t.Equal(v.lo, 0x08090a0b0c0d0e0f as U64)
+	t.Equal(BytesToHex(Gf128ToBytes(v)), "000102030405060708090a0b0c0d0e0f")
+
+	let withPrefix = MustHex(t, "ffeeddcc00112233445566778899aabbccddeeff1122")
+	let vo = Gf128FromBytes(withPrefix, 4)
+	t.Equal(BytesToHex(Gf128ToBytes(vo)), "00112233445566778899aabbccddeeff")
+
+	let zeroBytes = ZeroBytes(16)
+	let z = Gf128FromBytes(zeroBytes, 0)
+	t.Equal(z.hi, 0 as U64)
+	t.Equal(z.lo, 0 as U64)
+	t.Equal(BytesToHex(Gf128ToBytes(z)), "00000000000000000000000000000000")
+
+	let ones = RepeatByte(0xFF as U8, 16)
+	let f = Gf128FromBytes(ones, 0)
+	t.Equal(f.hi, 0xFFFFFFFFFFFFFFFF as U64)
+	t.Equal(f.lo, 0xFFFFFFFFFFFFFFFF as U64)
+	t.Equal(BytesToHex(Gf128ToBytes(f)), "ffffffffffffffffffffffffffffffff")
+
+	// GCM MSB-first multiplicative identity (x^0 = 0x80 || 0^120)
+	let one = Gf128{ hi: 0x8000000000000000 as U64; lo: 0 as U64 }
+	let samples: List[String] = ["66e94bd4ef8a2c3b884cfa59ca342b2e", "0388dace60b6a392f328c2b971b2fe78", "00000000000000000000000000000000", "ffffffffffffffffffffffffffffffff", "80000000000000000000000000000000", "00000000000000000000000000000001", "0123456789abcdeffedcba9876543210", "deadbeefcafebabe0011223344556677"]
+	for hHex in samples {
+		let x = Gf128FromBytes(MustHex(t, hHex), 0)
+		t.Equal(BytesToHex(Gf128ToBytes(Gf128Mul(x, one))), hHex)
+		t.Equal(BytesToHex(Gf128ToBytes(Gf128Mul(one, x))), hHex)
+		t.Equal(BytesToHex(Gf128ToBytes(Gf128Mul(x, z))), "00000000000000000000000000000000")
+
+		let table = GfTableFromH(x)
+		for yHex in samples {
+			let y = Gf128FromBytes(MustHex(t, yHex), 0)
+			let bitwise = Gf128Mul(x, y)
+			let tableMul = Gf128MulTable(y, table)
+			let commuted = Gf128Mul(y, x)
+			t.Equal(BytesToHex(Gf128ToBytes(tableMul)), BytesToHex(Gf128ToBytes(bitwise)))
+			t.Equal(BytesToHex(Gf128ToBytes(commuted)), BytesToHex(Gf128ToBytes(bitwise)))
+		}
+	}
+}
+
+@Test
+fun TestPublicGhashTableVectorsAndIncremental(t: ^testing.Test) {
+	// NIST SP 800-38D AES-128-GCM H = AES_K(0^128); verify GHASH output against
+	// Test Cases 3 (no AAD) and 4 (with AAD) and parity with the bitwise core.
+	let key = MustHex(t, "feffe9928665731c6d6a8f9467308308")
+	let cipher = match AesCipher.New(key) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let hBytes = match cipher.EncryptBlock(ZeroBytes(16)) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let h = Gf128FromBytes(hBytes, 0)
+	let table = GfTableFromH(h)
+
+	// NIST SP 800-38D AES-128-GCM Test Case 3 (no AAD)
+	let nonce = MustHex(t, "cafebabefacedbaddecaf888")
+	let pt3 = MustHex(t, "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255")
+	let expectedCt3 = MustHex(t, "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985")
+	let expectedTag3 = MustHex(t, "4d5c2af327cd64a62cf35abd2ba6fab4")
+	let emptyAad: List[U8] = []
+	let j0 = ZeroBytes(16)
+	var k: I64 = 0
+	for k < 12 {
+		j0.Set(k, nonce[k])
+		k += 1
+	}
+	j0.Set(15, 1 as U8)
+	let ej0 = match cipher.EncryptBlock(j0) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	let s3 = Gf128ToBytes(GhashTable(table, emptyAad, expectedCt3))
+	let tag3 = ZeroBytes(16)
+	k = 0
+	for k < 16 {
+		tag3.Set(k, s3[k] ^ ej0[k])
+		k += 1
+	}
+	t.Equal(BytesToHex(tag3), BytesToHex(expectedTag3))
+
+	// Test Case 4 (with AAD)
+	let aad4 = MustHex(t, "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+	let pt4 = MustHex(t, "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39")
+	let expectedCt4 = MustHex(t, "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091")
+	let expectedTag4 = MustHex(t, "5bc94fbc3221a5db94fae95ae7121a47")
+	let s4 = Gf128ToBytes(GhashTable(table, aad4, expectedCt4))
+	let tag4 = ZeroBytes(16)
+	k = 0
+	for k < 16 {
+		tag4.Set(k, s4[k] ^ ej0[k])
+		k += 1
+	}
+	t.Equal(BytesToHex(tag4), BytesToHex(expectedTag4))
+
+	// Helper GHASH matches bitwise Ghash(h, aad, ct); incremental GhashUpdateTable matches GhashTable;
+	// partial final blocks (1..15 bytes) are zero-padded identically to a full padded block.
+	let zeroGf = Gf128{ hi: 0 as U64; lo: 0 as U64 }
+	let lens: List[I64] = [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33]
+	for aadLen in lens {
+		let aad = SliceBytes(RangeBytes(1, 64), 0, aadLen)
+		let yTableAad = GhashTable(table, aad, emptyAad)
+		let yBitAad = Ghash(h, aad, emptyAad)
+		t.Equal(BytesToHex(Gf128ToBytes(yTableAad)), BytesToHex(Gf128ToBytes(yBitAad)))
+		if aadLen > 0 && aadLen % 16 != 0 {
+			let paddedLen = (aadLen / 16 + 1) * 16
+			let padded = ZeroBytes(paddedLen)
+			var idx: I64 = 0
+			for idx < aadLen {
+				padded.Set(idx, aad[idx])
+				idx += 1
+			}
+			let yPartial = GhashUpdateTable(zeroGf, table, aad)
+			let yPadded = GhashUpdateTable(zeroGf, table, padded)
+			t.Equal(BytesToHex(Gf128ToBytes(yPadded)), BytesToHex(Gf128ToBytes(yPartial)))
+		}
+		for ctLen in lens {
+			let ct = SliceBytes(RangeBytes(32, 96), 0, ctLen)
+			let yTable = GhashTable(table, aad, ct)
+			let yBit = Ghash(h, aad, ct)
+			t.Equal(BytesToHex(Gf128ToBytes(yTable)), BytesToHex(Gf128ToBytes(yBit)))
+			let inc = GhashUpdateTable(GhashUpdateTable(zeroGf, table, aad), table, ct)
+			let aadBits = aad.Len() as U64 * 8 as U64
+			let ctBits = ct.Len() as U64 * 8 as U64
+			let incFinal = Gf128MulTable(Gf128{ hi: inc.hi ^ aadBits; lo: inc.lo ^ ctBits }, table)
+			t.Equal(BytesToHex(Gf128ToBytes(incFinal)), BytesToHex(Gf128ToBytes(yTable)))
+		}
+	}
+	// Also verify the full NIST inputs through the bitwise/table parity
+	t.Equal(BytesToHex(Gf128ToBytes(GhashTable(table, aad4, expectedCt4))), BytesToHex(Gf128ToBytes(Ghash(h, aad4, expectedCt4))))
+	t.Equal(BytesToHex(Gf128ToBytes(GhashTable(table, emptyAad, expectedCt3))), BytesToHex(Gf128ToBytes(Ghash(h, emptyAad, expectedCt3))))
+}

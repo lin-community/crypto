@@ -397,12 +397,14 @@ pub fun AesCtrXor(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! Str
 	AesCtrCrypt(key, iv, data)
 }
 
-struct Gf128 {
-	hi: U64
-	lo: U64
+/// Element of GF(2^128) represented as two 64-bit limbs (`hi` = first 8 big-endian bytes, `lo` = last 8).
+pub struct Gf128 {
+	pub hi: U64
+	pub lo: U64
 }
 
-fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
+/// Reads a 16-byte big-endian GF(2^128) element from `buf[off..off+16]`.
+pub fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
 	Gf128{ hi: ReadBeU64(buf, off); lo: ReadBeU64(buf, off + 8) }
 }
 
@@ -412,7 +414,8 @@ fun Gf128FromState(st: AesBlockState) -> Gf128 {
 	Gf128{ hi: hi; lo: lo }
 }
 
-fun Gf128ToBytes(v: Gf128) -> List[U8] {
+/// Serializes a GF(2^128) element as 16 big-endian bytes.
+pub fun Gf128ToBytes(v: Gf128) -> List[U8] {
 	let out: List[U8] = []
 	PushBeU64(out, v.hi)
 	PushBeU64(out, v.lo)
@@ -420,7 +423,7 @@ fun Gf128ToBytes(v: Gf128) -> List[U8] {
 }
 
 /// Branchless constant-time multiplication in GF(2^128) with NIST SP 800-38D polynomial x^128+x^7+x^2+x+1.
-fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
+pub fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
 	var zHi: U64 = 0 as U64
 	var zLo: U64 = 0 as U64
 	var vHi = y.hi
@@ -443,7 +446,7 @@ fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
 }
 
 /// 4-bit table for multiplying by the fixed GHASH subkey `H` (16 precomputed `Shift^0..3(H)` combinations).
-struct GfTable {
+pub struct GfTable {
 	hi: Array[U64, 16]
 	lo: Array[U64, 16]
 }
@@ -468,7 +471,7 @@ fun Gf128Shift4(v: Gf128) -> Gf128 {
 }
 
 /// Builds the 16-entry Shoup 4-bit table for fixed multiplier `h`.
-fun GfTableFromH(h: Gf128) -> GfTable {
+pub fun GfTableFromH(h: Gf128) -> GfTable {
 	let s1 = Gf128Shift1(h)
 	let s2 = Gf128Shift1(s1)
 	let s3 = Gf128Shift1(s2)
@@ -502,7 +505,7 @@ fun GfTableFromH(h: Gf128) -> GfTable {
 }
 
 /// Nibble-driven GHASH multiplication using a precomputed 4-bit table (32 nibble steps vs 128 bit steps).
-fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
+pub fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
 	var z = Gf128{ hi: 0 as U64; lo: 0 as U64 }
 	var k: I64 = 31
 	for k >= 0 {
@@ -516,7 +519,8 @@ fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
 	z
 }
 
-fun GhashUpdateTable(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
+/// Absorbs `data` into GHASH state `yIn`, zero-padding the final partial 16-byte block.
+pub fun GhashUpdateTable(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
 	var y = yIn
 	var off: I64 = 0
 	for off + 16 <= data.Len() {
@@ -542,7 +546,8 @@ fun GhashUpdateTable(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128 {
 	y
 }
 
-fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
+/// Computes the GHASH-128 value over `aad` and `ct` using a precomputed 4-bit table for `H`.
+pub fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128 {
 	var y = Gf128{ hi: 0 as U64; lo: 0 as U64 }
 	y = GhashUpdateTable(y, t, aad)
 	y = GhashUpdateTable(y, t, ct)

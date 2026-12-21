@@ -10,6 +10,7 @@ Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaC
   - `AesCtrCrypt` (128-bit big-endian counter mode)
   - `AesGcmSeal` / `AesGcmOpen` with branchless constant-time GF(2^128) GHASH, arbitrary non-empty nonce lengths (12-byte fast path), and constant-time tag verification
   - Reusable `AesGcmCipher` context (`New`, `Seal`, `Open`) with pre-expanded round keys and a 4-bit GHASH subkey table for stateful record layers (e.g. TLS 1.3)
+  - Additive public GF(2^128)/GHASH helpers: `Gf128` / `GfTable` with `Gf128FromBytes`, `Gf128ToBytes`, `Gf128Mul` (branchless bitwise core), `GfTableFromH`, `Gf128MulTable`, `GhashUpdateTable`, and `GhashTable` for reuse by other SP 800-38D GCM constructions (e.g. SM4-GCM)
 - **ChaCha20, Poly1305, ChaCha20-Poly1305 & XChaCha20-Poly1305 (RFC 8439 & draft-irtf-cfrg-xchacha)** — `src/chacha20.lin`
   - `ChaCha20Block`, `ChaCha20Xor`, `HChaCha20`
   - `Poly1305Mac` (overflow-free 5×26-bit limb constant-time reduction mod 2^130 − 5)
