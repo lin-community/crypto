@@ -1,4 +1,11 @@
 //! RFC 8439 ChaCha20, Poly1305, ChaCha20-Poly1305 AEAD, and draft-irtf-cfrg-xchacha XChaCha20-Poly1305.
+//!
+//! All hot kernels run on stack `Array` state and `Slice[U8]` views with `@NoGC`
+//! annotations, writing ciphertext and tags directly into a single caller-owned
+//! output buffer (zero intermediate glue copies).
+
+import core.bits
+import core.mem
 
 // RFC 8439 §2.3: ASCII "expand 32-byte k" as four little-endian U32 words
 const CHACHA_CONST_0: U32 = 0x61707865 as U32
@@ -12,6 +19,8 @@ const CHACHA20_NONCE_SIZE: I64 = 12
 const XCHACHA20_NONCE_SIZE: I64 = 24
 const POLY1305_TAG_SIZE: I64 = 16
 
+@NoGC
+@Inline
 fun Rotl32(x: U32, n: U32) -> U32 {
 	x << n | x >> 32 as U32 - n
 }
@@ -21,6 +30,8 @@ struct ChaChaState {
 }
 
 def ChaChaState {
+	@NoGC
+	@Inline
 	fun QuarterRound(var self, a: I64, b: I64, c: I64, d: I64) {
 		var va = self.w[a]
 		var vb = self.w[b]
@@ -36,21 +47,20 @@ def ChaChaState {
 		vc = vc + vd
 		vb = Rotl32(vb ^ vc, 7 as U32)
 
-		self.w.Set(a, va)
-		self.w.Set(b, vb)
-		self.w.Set(c, vc)
-		self.w.Set(d, vd)
+		self.w[a] = va
+		self.w[b] = vb
+		self.w[c] = vc
+		self.w[d] = vd
 	}
 
+	@NoGC
 	fun Core20(var self) {
 		var i: I64 = 0
 		for i < 10 {
-			// Column rounds
 			self.QuarterRound(0, 4, 8, 12)
 			self.QuarterRound(1, 5, 9, 13)
 			self.QuarterRound(2, 6, 10, 14)
 			self.QuarterRound(3, 7, 11, 15)
-			// Diagonal rounds
 			self.QuarterRound(0, 5, 10, 15)
 			self.QuarterRound(1, 6, 11, 12)
 			self.QuarterRound(2, 7, 8, 13)
@@ -59,30 +69,36 @@ def ChaChaState {
 		}
 	}
 
+	@NoGC
 	fun Zeroize(var self) {
 		var i: I64 = 0
 		for i < 16 {
-			self.w.Set(i, 0 as U32)
+			self.w[i] = 0 as U32
 			i += 1
 		}
 	}
 }
 
-fun ChaChaBlockBytes(key: List[U8], counter: U32, nonce: List[U8]) -> Array[U8, 64] {
-	let initArr: Array[U32, 16] = [CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0), ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16), ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), counter, ReadLeU32(nonce, 0), ReadLeU32(nonce, 4), ReadLeU32(nonce, 8)]
+@NoGC
+@Inline
+fun ChaChaInit(key: Slice[U8], counter: U32, nonce: Slice[U8]) -> Array[U32, 16] {
+	[CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0), ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16), ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), counter, ReadLeU32(nonce, 0), ReadLeU32(nonce, 4), ReadLeU32(nonce, 8)]
+}
+
+@NoGC
+fun ChaChaBlockArr(key: Slice[U8], counter: U32, nonce: Slice[U8]) -> Array[U8, 64] {
+	let initArr = ChaChaInit(key, counter, nonce)
 	var working = ChaChaState{ w: initArr }
 	working.Core20()
 
-	var out: Array[U8, 64] = Array.Zero()
-	var i: I64 = 0
-	for i < 16 {
-		let v = working.w[i] + initArr[i]
-		let off = i * 4
-		out.Set(off, (v & 0xFF as U32) as U8)
-		out.Set(off + 1, (v >> 8 & 0xFF as U32) as U8)
-		out.Set(off + 2, (v >> 16 & 0xFF as U32) as U8)
-		out.Set(off + 3, (v >> 24 & 0xFF as U32) as U8)
-		i += 1
+	var out: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
+	unsafe {
+		let op = out.AsPtr()
+		var i: I64 = 0
+		for i < 16 {
+			bits.WriteU32LE(op, i * 4, working.w[i] + initArr[i])
+			i += 1
+		}
 	}
 	working.Zeroize()
 	out
@@ -94,15 +110,34 @@ pub fun ChaCha20Block(key: List[U8], counter: U32, nonce: List[U8]) -> List[U8] 
 	if nonce.Len() != CHACHA20_NONCE_SIZE {
 		return .Err("chacha20: nonce must be 12 bytes")
 	}
+	let ks = ChaChaBlockArr(key.AsSlice(), counter, nonce.AsSlice())
+	.Ok(BytesFromSlice(ks.AsSlice()))
+}
 
-	let ks = ChaChaBlockBytes(key, counter, nonce)
-	let out: List[U8] = []
-	var i: I64 = 0
-	for i < 64 {
-		out.Push(ks[i])
-		i += 1
+@NoGC
+fun ChaCha20XorInto(key: Slice[U8], counter: U32, nonce: Slice[U8], data: Slice[U8], out: List[U8], outOff: I64) {
+	let n = data.Len()
+	if n == 0 { return }
+	var ctr = counter
+	var off: I64 = 0
+	fixed (out, key, nonce, data) {
+		unsafe {
+			let op = out.AsPtr()
+			for off < n {
+				let ks = ChaChaBlockArr(key, ctr, nonce)
+				let take = if n - off < 64 { n - off } else { 64 }
+				var i: I64 = 0
+				for i < take {
+					op[outOff + off + i] = data[off + i] ^ ks[i]
+					i += 1
+				}
+				off += 64
+				if off < n {
+					ctr = ctr + 1 as U32
+				}
+			}
+		}
 	}
-	.Ok(out)
 }
 
 /// Encrypts or decrypts `data` with RFC 8439 ChaCha20 using a 32-byte `key`, initial `counter`, and 12-byte `nonce`.
@@ -117,66 +152,84 @@ pub fun ChaCha20Xor(key: List[U8], counter: U32, nonce: List[U8], data: List[U8]
 			return .Err("chacha20: 32-bit block counter overflow")
 		}
 	}
-
-	let out: List[U8] = []
-	var ctr = counter
-	var off: I64 = 0
-	for off < data.Len() {
-		let ks = ChaChaBlockBytes(key, ctr, nonce)
-		var i: I64 = 0
-		for i < 64 && off + i < data.Len() {
-			out.Push(data[off + i] ^ ks[i])
-			i += 1
+	let n = data.Len()
+	let out = List[U8].WithCapacity(n)
+	if n > 0 {
+		unsafe {
+			out.SetLen(n)
 		}
-		off += 64
-		if off < data.Len() {
-			ctr = ctr + 1 as U32
-		}
+		ChaCha20XorInto(key.AsSlice(), counter, nonce.AsSlice(), data.AsSlice(), out, 0)
 	}
 	.Ok(out)
+}
+
+@NoGC
+fun HChaCha20Arr(key: Slice[U8], nonce16: Slice[U8]) -> Array[U8, 32] {
+	var st = ChaChaState{
+		w: [CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0), ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16), ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), ReadLeU32(nonce16, 0), ReadLeU32(nonce16, 4), ReadLeU32(nonce16, 8), ReadLeU32(nonce16, 12)]
+	}
+	st.Core20()
+	var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	unsafe {
+		let op = out.AsPtr()
+		bits.WriteU32LE(op, 0, st.w[0])
+		bits.WriteU32LE(op, 4, st.w[1])
+		bits.WriteU32LE(op, 8, st.w[2])
+		bits.WriteU32LE(op, 12, st.w[3])
+		bits.WriteU32LE(op, 16, st.w[12])
+		bits.WriteU32LE(op, 20, st.w[13])
+		bits.WriteU32LE(op, 24, st.w[14])
+		bits.WriteU32LE(op, 28, st.w[15])
+	}
+	st.Zeroize()
+	out
 }
 
 /// Computes the 32-byte HChaCha20 subkey from a 32-byte `key` and 16-byte `nonce16` (draft-irtf-cfrg-xchacha §2.2).
 pub fun HChaCha20(key: List[U8], nonce16: List[U8]) -> List[U8] ! String {
 	if key.Len() != 32 { return .Err("hchacha20: key must be 32 bytes") }
 	if nonce16.Len() != 16 { return .Err("hchacha20: nonce must be 16 bytes") }
-
-	var st = ChaChaState{
-		w: [CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0), ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16), ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), ReadLeU32(nonce16, 0), ReadLeU32(nonce16, 4), ReadLeU32(nonce16, 8), ReadLeU32(nonce16, 12)]
-	}
-	st.Core20()
-
-	let out: List[U8] = []
-	PushLeU32(out, st.w[0])
-	PushLeU32(out, st.w[1])
-	PushLeU32(out, st.w[2])
-	PushLeU32(out, st.w[3])
-	PushLeU32(out, st.w[12])
-	PushLeU32(out, st.w[13])
-	PushLeU32(out, st.w[14])
-	PushLeU32(out, st.w[15])
-	st.Zeroize()
-	.Ok(out)
+	let sub = HChaCha20Arr(key.AsSlice(), nonce16.AsSlice())
+	.Ok(BytesFromSlice(sub.AsSlice()))
 }
 
-/// Computes the 16-byte RFC 8439 Poly1305 one-time authenticator for `msg` under 32-byte `key32`.
-pub fun Poly1305Mac(key32: List[U8], msg: List[U8]) -> List[U8] ! String {
-	if key32.Len() != 32 { return .Err("poly1305: key must be 32 bytes") }
+// ============================================================================
+// Poly1305 (overflow-free 5x26-bit limb state, branchless final reduction)
+// ============================================================================
 
+struct Poly1305State {
+	r0: U64
+	r1: U64
+	r2: U64
+	r3: U64
+	r4: U64
+	s1: U64
+	s2: U64
+	s3: U64
+	s4: U64
+	h0: U64
+	h1: U64
+	h2: U64
+	h3: U64
+	h4: U64
+}
+
+@NoGC
+fun Poly1305New(key32: Slice[U8]) -> Poly1305State {
 	// Clamp r = key32[0..16] per RFC 8439 §2.5
 	var rc: Array[U8, 16] = Array.Zero()
 	var i: I64 = 0
 	for i < 16 {
-		rc.Set(i, key32[i])
+		rc[i] = key32[i]
 		i += 1
 	}
-	rc.Set(3, rc[3] & 15 as U8)
-	rc.Set(7, rc[7] & 15 as U8)
-	rc.Set(11, rc[11] & 15 as U8)
-	rc.Set(15, rc[15] & 15 as U8)
-	rc.Set(4, rc[4] & 252 as U8)
-	rc.Set(8, rc[8] & 252 as U8)
-	rc.Set(12, rc[12] & 252 as U8)
+	rc[3] = rc[3] & 15 as U8
+	rc[7] = rc[7] & 15 as U8
+	rc[11] = rc[11] & 15 as U8
+	rc[15] = rc[15] & 15 as U8
+	rc[4] = rc[4] & 252 as U8
+	rc[8] = rc[8] & 252 as U8
+	rc[12] = rc[12] & 252 as U8
 
 	let mask26: U64 = 0x3ffffff as U64
 	let r0 = (rc[0] as U64 | rc[1] as U64 << 8 | rc[2] as U64 << 16 | rc[3] as U64 << 24) & mask26
@@ -184,259 +237,398 @@ pub fun Poly1305Mac(key32: List[U8], msg: List[U8]) -> List[U8] ! String {
 	let r2 = (rc[6] as U64 | rc[7] as U64 << 8 | rc[8] as U64 << 16 | rc[9] as U64 << 24) >> 4 & mask26
 	let r3 = (rc[9] as U64 | rc[10] as U64 << 8 | rc[11] as U64 << 16 | rc[12] as U64 << 24) >> 6 & mask26
 	let r4 = (rc[12] as U64 | rc[13] as U64 << 8 | rc[14] as U64 << 16 | rc[15] as U64 << 24) >> 8 & mask26
+	unsafe {
+		mem.Zero(rc.AsPtr(), 16)
+	}
+	Poly1305State{
+		r0: r0
+		r1: r1
+		r2: r2
+		r3: r3
+		r4: r4
+		s1: r1 * 5 as U64
+		s2: r2 * 5 as U64
+		s3: r3 * 5 as U64
+		s4: r4 * 5 as U64
+		h0: 0 as U64
+		h1: 0 as U64
+		h2: 0 as U64
+		h3: 0 as U64
+		h4: 0 as U64
+	}
+}
 
-	let s1 = r1 * 5 as U64
-	let s2 = r2 * 5 as U64
-	let s3 = r3 * 5 as U64
-	let s4 = r4 * 5 as U64
+def Poly1305State {
+	@NoGC
+	fun MultiplyReduce(var self) {
+		let mask26: U64 = 0x3ffffff as U64
+		let h0 = self.h0
+		let h1 = self.h1
+		let h2 = self.h2
+		let h3 = self.h3
+		let h4 = self.h4
+		let d0 = h0 * self.r0 + h1 * self.s4 + h2 * self.s3 + h3 * self.s2 + h4 * self.s1
+		var d1 = h0 * self.r1 + h1 * self.r0 + h2 * self.s4 + h3 * self.s3 + h4 * self.s2
+		var d2 = h0 * self.r2 + h1 * self.r1 + h2 * self.r0 + h3 * self.s4 + h4 * self.s3
+		var d3 = h0 * self.r3 + h1 * self.r2 + h2 * self.r1 + h3 * self.r0 + h4 * self.s4
+		var d4 = h0 * self.r4 + h1 * self.r3 + h2 * self.r2 + h3 * self.r1 + h4 * self.r0
 
-	var h0: U64 = 0 as U64
-	var h1: U64 = 0 as U64
-	var h2: U64 = 0 as U64
-	var h3: U64 = 0 as U64
-	var h4: U64 = 0 as U64
+		var c = d0 >> 26
+		self.h0 = d0 & mask26
+		d1 = d1 + c
+		c = d1 >> 26
+		self.h1 = d1 & mask26
+		d2 = d2 + c
+		c = d2 >> 26
+		self.h2 = d2 & mask26
+		d3 = d3 + c
+		c = d3 >> 26
+		self.h3 = d3 & mask26
+		d4 = d4 + c
+		c = d4 >> 26
+		self.h4 = d4 & mask26
+		self.h0 = self.h0 + c * 5 as U64
+		c = self.h0 >> 26
+		self.h0 = self.h0 & mask26
+		self.h1 = self.h1 + c
+	}
 
-	var blk: Array[U8, 17] = Array.Zero()
-	var off: I64 = 0
-	for off < msg.Len() {
-		let rem = msg.Len() - off
-		let take = if rem < 16 { rem } else { 16 }
-		var j: I64 = 0
-		for j < 17 {
-			blk.Set(j, 0 as U8)
-			j += 1
+	/// Absorbs a full 16-byte message block at `msg[off..off+16]` with the implicit 2^128 pad bit.
+	@NoGC
+	fun AbsorbFull(var self, msg: Slice[U8], off: I64) {
+		let mask26: U64 = 0x3ffffff as U64
+		let b0 = msg[off] as U64 | msg[off + 1] as U64 << 8 | msg[off + 2] as U64 << 16 | msg[off + 3] as U64 << 24
+		let b1 = msg[off + 3] as U64 | msg[off + 4] as U64 << 8 | msg[off + 5] as U64 << 16 | msg[off + 6] as U64 << 24
+		let b2 = msg[off + 6] as U64 | msg[off + 7] as U64 << 8 | msg[off + 8] as U64 << 16 | msg[off + 9] as U64 << 24
+		let b3 = msg[off + 9] as U64 | msg[off + 10] as U64 << 8 | msg[off + 11] as U64 << 16 | msg[off + 12] as U64 << 24
+		let b4 = msg[off + 12] as U64 | msg[off + 13] as U64 << 8 | msg[off + 14] as U64 << 16 | msg[off + 15] as U64 << 24
+		self.h0 = self.h0 + (b0 & mask26)
+		self.h1 = self.h1 + (b1 >> 2 & mask26)
+		self.h2 = self.h2 + (b2 >> 4 & mask26)
+		self.h3 = self.h3 + (b3 >> 6 & mask26)
+		self.h4 = self.h4 + (b4 >> 8 | 1 as U64 << 24)
+		self.MultiplyReduce()
+	}
+
+	/// Absorbs a partial trailing block of `take` (< 16) bytes, zero-padded to 16 bytes with the pad bit.
+	@NoGC
+	fun AbsorbPartial(var self, msg: Slice[U8], off: I64, take: I64) {
+		var blk: Array[U8, 17] = Array.Zero()
+		var i: I64 = 0
+		for i < take {
+			blk[i] = msg[off + i]
+			i += 1
 		}
-		j = 0
-		for j < take {
-			blk.Set(j, msg[off + j])
-			j += 1
-		}
-		blk.Set(take, 1 as U8)
-
+		blk[take] = 1 as U8
+		let mask26: U64 = 0x3ffffff as U64
 		let b0 = blk[0] as U64 | blk[1] as U64 << 8 | blk[2] as U64 << 16 | blk[3] as U64 << 24
 		let b1 = blk[3] as U64 | blk[4] as U64 << 8 | blk[5] as U64 << 16 | blk[6] as U64 << 24
 		let b2 = blk[6] as U64 | blk[7] as U64 << 8 | blk[8] as U64 << 16 | blk[9] as U64 << 24
 		let b3 = blk[9] as U64 | blk[10] as U64 << 8 | blk[11] as U64 << 16 | blk[12] as U64 << 24
 		let b4 = blk[12] as U64 | blk[13] as U64 << 8 | blk[14] as U64 << 16 | blk[15] as U64 << 24
+		self.h0 = self.h0 + (b0 & mask26)
+		self.h1 = self.h1 + (b1 >> 2 & mask26)
+		self.h2 = self.h2 + (b2 >> 4 & mask26)
+		self.h3 = self.h3 + (b3 >> 6 & mask26)
+		self.h4 = self.h4 + (b4 >> 8 | blk[16] as U64 << 24)
+		self.MultiplyReduce()
+	}
 
-		h0 = h0 + (b0 & mask26)
-		h1 = h1 + (b1 >> 2 & mask26)
-		h2 = h2 + (b2 >> 4 & mask26)
-		h3 = h3 + (b3 >> 6 & mask26)
-		h4 = h4 + (b4 >> 8 | blk[16] as U64 << 24)
+	@NoGC
+	fun AbsorbPadded(var self, data: Slice[U8]) {
+		let n = data.Len()
+		var off: I64 = 0
+		for off + 16 <= n {
+			self.AbsorbFull(data, off)
+			off += 16
+		}
+		if off < n {
+			let rem = n - off
+			var block: Array[U8, 16] = Array.Zero()
+			var i: I64 = 0
+			for i < rem {
+				block[i] = data[off + i]
+				i += 1
+			}
+			self.AbsorbFull(block.AsSlice(), 0)
+		}
+	}
 
-		let d0 = h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1
-		var d1 = h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2
-		var d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3
-		var d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4
-		var d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0
+	@NoGC
+	fun Finish(self, key32: Slice[U8]) -> Array[U8, 16] {
+		let mask26: U64 = 0x3ffffff as U64
+		var h0 = self.h0
+		var h1 = self.h1
+		var h2 = self.h2
+		var h3 = self.h3
+		var h4 = self.h4
 
-		var c = d0 >> 26
-		h0 = d0 & mask26
-		d1 = d1 + c
-		c = d1 >> 26
-		h1 = d1 & mask26
-		d2 = d2 + c
-		c = d2 >> 26
-		h2 = d2 & mask26
-		d3 = d3 + c
-		c = d3 >> 26
-		h3 = d3 & mask26
-		d4 = d4 + c
-		c = d4 >> 26
-		h4 = d4 & mask26
+		// Full carry propagation
+		var c = h1 >> 26
+		h1 = h1 & mask26
+		h2 = h2 + c
+		c = h2 >> 26
+		h2 = h2 & mask26
+		h3 = h3 + c
+		c = h3 >> 26
+		h3 = h3 & mask26
+		h4 = h4 + c
+		c = h4 >> 26
+		h4 = h4 & mask26
 		h0 = h0 + c * 5 as U64
 		c = h0 >> 26
 		h0 = h0 & mask26
 		h1 = h1 + c
 
-		off += take
+		// Constant-time conditional subtraction of p = 2^130 - 5
+		var g0 = h0 + 5 as U64
+		c = g0 >> 26
+		g0 = g0 & mask26
+		var g1 = h1 + c
+		c = g1 >> 26
+		g1 = g1 & mask26
+		var g2 = h2 + c
+		c = g2 >> 26
+		g2 = g2 & mask26
+		var g3 = h3 + c
+		c = g3 >> 26
+		g3 = g3 & mask26
+		let g4 = h4 + c - (1 as U64 << 26)
+
+		let mask = (g4 >> 63) - 1 as U64
+		let invMask = mask ^ 0xFFFFFFFFFFFFFFFF as U64
+		h0 = h0 & invMask | g0 & mask
+		h1 = h1 & invMask | g1 & mask
+		h2 = h2 & invMask | g2 & mask
+		h3 = h3 & invMask | g3 & mask
+		h4 = h4 & invMask | g4 & mask
+
+		// Pack h into 128-bit little-endian words and add s = key32[16..32] mod 2^128
+		let mask32: U64 = 0xFFFFFFFF as U64
+		let f0 = (h0 | h1 << 26) & mask32
+		let f1 = (h1 >> 6 | h2 << 20) & mask32
+		let f2 = (h2 >> 12 | h3 << 14) & mask32
+		let f3 = (h3 >> 18 | h4 << 8) & mask32
+
+		let t0 = f0 + ReadLeU32(key32, 16) as U64
+		let t1 = f1 + ReadLeU32(key32, 20) as U64 + (t0 >> 32)
+		let t2 = f2 + ReadLeU32(key32, 24) as U64 + (t1 >> 32)
+		let t3 = f3 + ReadLeU32(key32, 28) as U64 + (t2 >> 32)
+
+		var out: Array[U8, 16] = unsafe { mem.Uninit[Array[U8, 16]]() }
+		unsafe {
+			let op = out.AsPtr()
+			bits.WriteU32LE(op, 0, (t0 & mask32) as U32)
+			bits.WriteU32LE(op, 4, (t1 & mask32) as U32)
+			bits.WriteU32LE(op, 8, (t2 & mask32) as U32)
+			bits.WriteU32LE(op, 12, (t3 & mask32) as U32)
+		}
+		out
 	}
+}
 
-	// Full carry propagation
-	var c = h1 >> 26
-	h1 = h1 & mask26
-	h2 = h2 + c
-	c = h2 >> 26
-	h2 = h2 & mask26
-	h3 = h3 + c
-	c = h3 >> 26
-	h3 = h3 & mask26
-	h4 = h4 + c
-	c = h4 >> 26
-	h4 = h4 & mask26
-	h0 = h0 + c * 5 as U64
-	c = h0 >> 26
-	h0 = h0 & mask26
-	h1 = h1 + c
+@NoGC
+fun Poly1305MacArr(key32: Slice[U8], msg: Slice[U8]) -> Array[U8, 16] {
+	var st = Poly1305New(key32)
+	let n = msg.Len()
+	var off: I64 = 0
+	for off + 16 <= n {
+		st.AbsorbFull(msg, off)
+		off += 16
+	}
+	if off < n {
+		st.AbsorbPartial(msg, off, n - off)
+	}
+	st.Finish(key32)
+}
 
-	// Constant-time conditional subtraction of p = 2^130 - 5
-	var g0 = h0 + 5 as U64
-	c = g0 >> 26
-	g0 = g0 & mask26
-	var g1 = h1 + c
-	c = g1 >> 26
-	g1 = g1 & mask26
-	var g2 = h2 + c
-	c = g2 >> 26
-	g2 = g2 & mask26
-	var g3 = h3 + c
-	c = g3 >> 26
-	g3 = g3 & mask26
-	let g4 = h4 + c - (1 as U64 << 26)
+/// Computes the 16-byte RFC 8439 Poly1305 one-time authenticator for `msg` under 32-byte `key32`.
+pub fun Poly1305Mac(key32: List[U8], msg: List[U8]) -> List[U8] ! String {
+	if key32.Len() != 32 { return .Err("poly1305: key must be 32 bytes") }
+	let tag = Poly1305MacArr(key32.AsSlice(), msg.AsSlice())
+	.Ok(BytesFromSlice(tag.AsSlice()))
+}
 
-	// If g4 did not underflow (sign bit 0), h >= p and mask = 0xFFFF...FFFF.
-	let mask = (g4 >> 63) - 1 as U64
-	let invMask = mask ^ 0xFFFFFFFFFFFFFFFF as U64
-	h0 = h0 & invMask | g0 & mask
-	h1 = h1 & invMask | g1 & mask
-	h2 = h2 & invMask | g2 & mask
-	h3 = h3 & invMask | g3 & mask
-	h4 = h4 & invMask | g4 & mask
+// ============================================================================
+// ChaCha20-Poly1305 & XChaCha20-Poly1305 AEAD
+// ============================================================================
 
-	// Pack h into 128-bit little-endian words and add s = key32[16..32] mod 2^128
-	let mask32: U64 = 0xFFFFFFFF as U64
-	let f0 = (h0 | h1 << 26) & mask32
-	let f1 = (h1 >> 6 | h2 << 20) & mask32
-	let f2 = (h2 >> 12 | h3 << 14) & mask32
-	let f3 = (h3 >> 18 | h4 << 8) & mask32
+@NoGC
+fun Poly1305AeadMacArr(otk: Slice[U8], aad: Slice[U8], ct: Slice[U8]) -> Array[U8, 16] {
+	var st = Poly1305New(otk)
+	st.AbsorbPadded(aad)
+	st.AbsorbPadded(ct)
+	var lens: Array[U8, 16] = Array.Zero()
+	let aadBytes = aad.Len() as U64
+	let ctBytes = ct.Len() as U64
+	unsafe {
+		let lp = lens.AsPtr()
+		bits.WriteU64LE(lp, 0, aadBytes)
+		bits.WriteU64LE(lp, 8, ctBytes)
+	}
+	st.AbsorbFull(lens.AsSlice(), 0)
+	st.Finish(otk)
+}
 
-	let t0 = f0 + ReadLeU32(key32, 16) as U64
-	let t1 = f1 + ReadLeU32(key32, 20) as U64 + (t0 >> 32)
-	let t2 = f2 + ReadLeU32(key32, 24) as U64 + (t1 >> 32)
-	let t3 = f3 + ReadLeU32(key32, 28) as U64 + (t2 >> 32)
+@NoGC
+fun ChaChaPolySealInto(key: Slice[U8], nonce: Slice[U8], pt: Slice[U8], aad: Slice[U8], out: List[U8]) {
+	let block0 = ChaChaBlockArr(key, 0 as U32, nonce)
+	let ptLen = pt.Len()
+	if ptLen > 0 {
+		ChaCha20XorInto(key, 1 as U32, nonce, pt, out, 0)
+	}
+	let ct = out.AsSlice()[0..ptLen]
+	let tag = Poly1305AeadMacArr(block0.AsSlice()[0..32], aad, ct)
+	var i: I64 = 0
+	for i < 16 {
+		out.Set(ptLen + i, tag[i])
+		i += 1
+	}
+	unsafe {
+		mem.Zero(block0.AsPtr(), 64)
+	}
+}
 
-	let out: List[U8] = []
-	PushLeU32(out, (t0 & mask32) as U32)
-	PushLeU32(out, (t1 & mask32) as U32)
-	PushLeU32(out, (t2 & mask32) as U32)
-	PushLeU32(out, (t3 & mask32) as U32)
+@NoGC
+fun ChaChaPolyTagArr(key: Slice[U8], nonce: Slice[U8], ct: Slice[U8], aad: Slice[U8]) -> Array[U8, 16] {
+	let block0 = ChaChaBlockArr(key, 0 as U32, nonce)
+	let tag = Poly1305AeadMacArr(block0.AsSlice()[0..32], aad, ct)
+	unsafe {
+		mem.Zero(block0.AsPtr(), 64)
+	}
+	tag
+}
+
+fun ChaChaPolySealSlices(key: Slice[U8], nonce: Slice[U8], pt: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
+	if key.Len() != 32 { return .Err("chacha20-poly1305: key must be 32 bytes") }
+	if nonce.Len() != CHACHA20_NONCE_SIZE {
+		return .Err("chacha20-poly1305: nonce must be 12 bytes")
+	}
+	let ptLen = pt.Len()
+	if ptLen > 0 {
+		let numBlocks = (ptLen - 1) / 64 + 1
+		if 1 + numBlocks - 1 > CHACHA20_MAX_COUNTER {
+			return .Err("chacha20: 32-bit block counter overflow")
+		}
+	}
+	let total = ptLen + POLY1305_TAG_SIZE
+	let out = List[U8].WithCapacity(total)
+	unsafe {
+		out.SetLen(total)
+	}
+	ChaChaPolySealInto(key, nonce, pt, aad, out)
 	.Ok(out)
 }
 
-fun Poly1305Pad16(out: List[U8], len: I64) {
-	let rem = len % 16
-	if rem == 0 { return }
-	var pad = 16 - rem
-	for pad > 0 {
-		out.Push(0 as U8)
-		pad -= 1
+fun ChaChaPolyOpenSlices(key: Slice[U8], nonce: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
+	if key.Len() != 32 { return .Err("chacha20-poly1305: key must be 32 bytes") }
+	if nonce.Len() != CHACHA20_NONCE_SIZE {
+		return .Err("chacha20-poly1305: nonce must be 12 bytes")
 	}
-}
-
-fun BuildChaChaPolyMacData(aad: List[U8], ct: List[U8]) -> List[U8] {
-	let macData: List[U8] = []
-	for b in aad {
-		macData.Push(b)
+	let total = ciphertextWithTag.Len()
+	if total < POLY1305_TAG_SIZE {
+		return .Err("chacha20-poly1305: ciphertext shorter than 16-byte authentication tag")
 	}
-	Poly1305Pad16(macData, aad.Len())
-	for b in ct {
-		macData.Push(b)
+	let ctLen = total - POLY1305_TAG_SIZE
+	let ct = ciphertextWithTag[0..ctLen]
+	let tag = ciphertextWithTag[ctLen..total]
+	let expectedTag = ChaChaPolyTagArr(key, nonce, ct, aad)
+	if !ConstantTimeEqualSlice(tag, expectedTag.AsSlice()) {
+		return .Err("chacha20-poly1305: authentication tag verification failed")
 	}
-	Poly1305Pad16(macData, ct.Len())
-	PushLeU64(macData, aad.Len() as U64)
-	PushLeU64(macData, ct.Len() as U64)
-	macData
+	if ctLen > 0 {
+		let numBlocks = (ctLen - 1) / 64 + 1
+		if 1 + numBlocks - 1 > CHACHA20_MAX_COUNTER {
+			return .Err("chacha20: 32-bit block counter overflow")
+		}
+	}
+	let out = List[U8].WithCapacity(ctLen)
+	if ctLen > 0 {
+		unsafe {
+			out.SetLen(ctLen)
+		}
+		ChaCha20XorInto(key, 1 as U32, nonce, ct, out, 0)
+	}
+	.Ok(out)
 }
 
 /// Encrypts and authenticates `plaintext` under RFC 8439 ChaCha20-Poly1305 (32-byte `key`, 12-byte `nonce`).
 /// Returns `ciphertext || tag` where the Poly1305 tag is 16 bytes.
 pub fun ChaCha20Poly1305Seal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if key.Len() != 32 { return .Err("chacha20-poly1305: key must be 32 bytes") }
-	if nonce.Len() != CHACHA20_NONCE_SIZE {
-		return .Err("chacha20-poly1305: nonce must be 12 bytes")
-	}
-
-	let block0 = try ChaCha20Block(key, 0 as U32, nonce)
-	let otk = SliceBytes(block0, 0, 32)
-	Zeroize(block0)
-	let ct = try ChaCha20Xor(key, 1 as U32, nonce, plaintext)
-	let macData = BuildChaChaPolyMacData(aad, ct)
-	let tag = try Poly1305Mac(otk, macData)
-	Zeroize(otk)
-	.Ok(ConcatBytes(ct, tag))
+	ChaChaPolySealSlices(key.AsSlice(), nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 }
 
 /// Verifies the 16-byte Poly1305 tag in constant time and decrypts RFC 8439 ChaCha20-Poly1305 `ciphertextWithTag`.
 pub fun ChaCha20Poly1305Open(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if key.Len() != 32 { return .Err("chacha20-poly1305: key must be 32 bytes") }
-	if nonce.Len() != CHACHA20_NONCE_SIZE {
-		return .Err("chacha20-poly1305: nonce must be 12 bytes")
-	}
-	if ciphertextWithTag.Len() < POLY1305_TAG_SIZE {
-		return .Err("chacha20-poly1305: ciphertext shorter than 16-byte authentication tag")
-	}
-
-	let block0 = try ChaCha20Block(key, 0 as U32, nonce)
-	let otk = SliceBytes(block0, 0, 32)
-	Zeroize(block0)
-	let ctLen = ciphertextWithTag.Len() - POLY1305_TAG_SIZE
-	let ct = SliceBytes(ciphertextWithTag, 0, ctLen)
-	let tag = SliceBytes(ciphertextWithTag, ctLen, ciphertextWithTag.Len())
-	let macData = BuildChaChaPolyMacData(aad, ct)
-	let expectedTag = try Poly1305Mac(otk, macData)
-	Zeroize(otk)
-	if !ConstantTimeEqual(tag, expectedTag) {
-		return .Err("chacha20-poly1305: authentication tag verification failed")
-	}
-	ChaCha20Xor(key, 1 as U32, nonce, ct)
+	ChaChaPolyOpenSlices(key.AsSlice(), nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 }
 
 /// Decrypts a ChaCha20-Poly1305 payload produced by `ChaCha20Poly1305SealRandom` (`nonce(12) || ciphertext || tag(16)`).
 pub fun ChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if nonceAndCiphertextWithTag.Len() < CHACHA20_NONCE_SIZE + POLY1305_TAG_SIZE {
+	let total = nonceAndCiphertextWithTag.Len()
+	if total < CHACHA20_NONCE_SIZE + POLY1305_TAG_SIZE {
 		return .Err("chacha20-poly1305: sealed random payload shorter than 12-byte nonce + 16-byte tag")
 	}
-	let nonce = SliceBytes(nonceAndCiphertextWithTag, 0, CHACHA20_NONCE_SIZE)
-	let ctWithTag = SliceBytes(nonceAndCiphertextWithTag, CHACHA20_NONCE_SIZE, nonceAndCiphertextWithTag.Len())
-	ChaCha20Poly1305Open(key, nonce, ctWithTag, aad)
+	let raw = nonceAndCiphertextWithTag.AsSlice()
+	ChaChaPolyOpenSlices(key.AsSlice(), raw[0..CHACHA20_NONCE_SIZE], raw[CHACHA20_NONCE_SIZE..total], aad.AsSlice())
 }
 
-fun DeriveXChaChaNonce(nonce24: List[U8]) -> List[U8] {
-	let out: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8]
-	var i: I64 = 16
-	for i < 24 {
-		out.Push(nonce24[i])
+@NoGC
+fun XChaChaNonce12(nonce24: Slice[U8]) -> Array[U8, 12] {
+	var out: Array[U8, 12] = Array.Zero()
+	var i: I64 = 0
+	for i < 8 {
+		out[4 + i] = nonce24[16 + i]
 		i += 1
 	}
 	out
 }
 
-/// Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 (32-byte `key`, 24-byte `nonce24`).
-/// Returns `ciphertext || tag` where the Poly1305 tag is 16 bytes.
-pub fun XChaCha20Poly1305Seal(key: List[U8], nonce24: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+fun XChaChaPolySealSlices(key: Slice[U8], nonce24: Slice[U8], plaintext: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
 	if key.Len() != 32 { return .Err("xchacha20-poly1305: key must be 32 bytes") }
 	if nonce24.Len() != XCHACHA20_NONCE_SIZE {
 		return .Err("xchacha20-poly1305: nonce must be 24 bytes")
 	}
-
-	let subkey = try HChaCha20(key, SliceBytes(nonce24, 0, 16))
-	let chachaNonce = DeriveXChaChaNonce(nonce24)
-	let res = ChaCha20Poly1305Seal(subkey, chachaNonce, plaintext, aad)
-	Zeroize(subkey)
+	let subkey = HChaCha20Arr(key, nonce24[0..16])
+	let chachaNonce = XChaChaNonce12(nonce24)
+	let res = ChaChaPolySealSlices(subkey.AsSlice(), chachaNonce.AsSlice(), plaintext, aad)
+	unsafe {
+		mem.Zero(subkey.AsPtr(), 32)
+	}
 	res
+}
+
+fun XChaChaPolyOpenSlices(key: Slice[U8], nonce24: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
+	if key.Len() != 32 { return .Err("xchacha20-poly1305: key must be 32 bytes") }
+	if nonce24.Len() != XCHACHA20_NONCE_SIZE {
+		return .Err("xchacha20-poly1305: nonce must be 24 bytes")
+	}
+	let subkey = HChaCha20Arr(key, nonce24[0..16])
+	let chachaNonce = XChaChaNonce12(nonce24)
+	let res = ChaChaPolyOpenSlices(subkey.AsSlice(), chachaNonce.AsSlice(), ciphertextWithTag, aad)
+	unsafe {
+		mem.Zero(subkey.AsPtr(), 32)
+	}
+	res
+}
+
+/// Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 (32-byte `key`, 24-byte `nonce24`).
+/// Returns `ciphertext || tag` where the Poly1305 tag is 16 bytes.
+pub fun XChaCha20Poly1305Seal(key: List[U8], nonce24: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+	XChaChaPolySealSlices(key.AsSlice(), nonce24.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 }
 
 /// Verifies the 16-byte Poly1305 tag in constant time and decrypts XChaCha20-Poly1305 `ciphertextWithTag`.
 pub fun XChaCha20Poly1305Open(key: List[U8], nonce24: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if key.Len() != 32 { return .Err("xchacha20-poly1305: key must be 32 bytes") }
-	if nonce24.Len() != XCHACHA20_NONCE_SIZE {
-		return .Err("xchacha20-poly1305: nonce must be 24 bytes")
-	}
-
-	let subkey = try HChaCha20(key, SliceBytes(nonce24, 0, 16))
-	let chachaNonce = DeriveXChaChaNonce(nonce24)
-	let res = ChaCha20Poly1305Open(subkey, chachaNonce, ciphertextWithTag, aad)
-	Zeroize(subkey)
-	res
+	XChaChaPolyOpenSlices(key.AsSlice(), nonce24.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 }
 
 /// Decrypts an XChaCha20-Poly1305 payload produced by `XChaCha20Poly1305SealRandom` (`nonce(24) || ciphertext || tag(16)`).
 pub fun XChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if nonceAndCiphertextWithTag.Len() < XCHACHA20_NONCE_SIZE + POLY1305_TAG_SIZE {
+	let total = nonceAndCiphertextWithTag.Len()
+	if total < XCHACHA20_NONCE_SIZE + POLY1305_TAG_SIZE {
 		return .Err("xchacha20-poly1305: sealed random payload shorter than 24-byte nonce + 16-byte tag")
 	}
-	let nonce = SliceBytes(nonceAndCiphertextWithTag, 0, XCHACHA20_NONCE_SIZE)
-	let ctWithTag = SliceBytes(nonceAndCiphertextWithTag, XCHACHA20_NONCE_SIZE, nonceAndCiphertextWithTag.Len())
-	XChaCha20Poly1305Open(key, nonce, ctWithTag, aad)
+	let raw = nonceAndCiphertextWithTag.AsSlice()
+	XChaChaPolyOpenSlices(key.AsSlice(), raw[0..XCHACHA20_NONCE_SIZE], raw[XCHACHA20_NONCE_SIZE..total], aad.AsSlice())
 }

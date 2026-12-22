@@ -863,9 +863,9 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 	var sbIdx: I64 = 0
 	for sbIdx < 256 {
 		let expected = AesSboxByte(sbIdx as U8)
-		let got = AES_SBOX.ByteAt(sbIdx)
+		let got = AES_SBOX[sbIdx]
 		t.Assert(got == expected)
-		t.Assert(AES_INV_SBOX.ByteAt(got as I64) == sbIdx as U8)
+		t.Assert(AES_INV_SBOX[got as I64] == sbIdx as U8)
 		sbIdx += 1
 	}
 
@@ -1299,7 +1299,7 @@ fun TestAesGcmCipherReusableStateAndBounds(t: ^testing.Test) {
 }
 
 // ===========================================================================
-// 8. Thin-wrapper parity & preserved error contracts (crypto 0.1.5 / hmac 0.1.3)
+// 8. Thin-wrapper parity & preserved error contracts (crypto 0.1.7 / hmac 0.1.4)
 // ===========================================================================
 
 @Test
@@ -1577,4 +1577,176 @@ fun TestPublicGhashTableVectorsAndIncremental(t: ^testing.Test) {
 	// Also verify the full NIST inputs through the bitwise/table parity
 	t.Equal(BytesToHex(Gf128ToBytes(GhashTable(table, aad4, expectedCt4))), BytesToHex(Gf128ToBytes(Ghash(h, aad4, expectedCt4))))
 	t.Equal(BytesToHex(Gf128ToBytes(GhashTable(table, emptyAad, expectedCt3))), BytesToHex(Gf128ToBytes(Ghash(h, emptyAad, expectedCt3))))
+}
+
+// ===========================================================================
+// 10. Optimized-kernel empty/boundary & tamper adversarial regressions
+// ===========================================================================
+
+@Test
+fun TestOptimizedKernelEmptyBoundaryMatrix(t: ^testing.Test) {
+	let empty: List[U8] = []
+	let key32 = RepeatByte(0x42 as U8, 32)
+	let nonce12 = RepeatByte(0x24 as U8, 12)
+	let nonce24 = RepeatByte(0x11 as U8, 24)
+
+	// Empty hashing and streaming parity across SHA-2 variants
+	let emptySha256 = Sha256(empty)
+	let emptySha384 = Sha384(empty)
+	let emptySha512 = Sha512(empty)
+	t.Equal(emptySha256.Len(), 32)
+	t.Equal(emptySha384.Len(), 48)
+	t.Equal(emptySha512.Len(), 64)
+	var sh256 = Sha256Hasher.New()
+	var sh384 = Sha384Hasher.New()
+	var sh512 = Sha512Hasher.New()
+	sh256.Write(empty)
+	sh384.Write(empty)
+	sh512.Write(empty)
+	t.Equal(BytesToHex(sh256.Finalize()), BytesToHex(emptySha256))
+	t.Equal(BytesToHex(sh384.Finalize()), BytesToHex(emptySha384))
+	t.Equal(BytesToHex(sh512.Finalize()), BytesToHex(emptySha512))
+
+	// Empty HMAC/HKDF/PBKDF2 parameter boundaries
+	t.Equal(HmacSha256(empty, empty).Len(), 32)
+	t.Equal(HmacSha384(empty, empty).Len(), 48)
+	t.Equal(HmacSha512(empty, empty).Len(), 64)
+	t.Equal(BytesToHex(HmacSha384Bytes(empty, empty)), BytesToHex(HmacSha384(empty, empty)))
+	match HkdfSha256(empty, empty, empty, 0) {
+		.Ok(okm) => t.Equal(okm.Len(), 0)
+		.Err(e) => t.Fail(e)
+	}
+	match HkdfSha384(empty, empty, empty, 48) {
+		.Ok(okm) => t.Equal(okm.Len(), 48)
+		.Err(e) => t.Fail(e)
+	}
+	match HkdfSha512(empty, empty, empty, 64) {
+		.Ok(okm) => t.Equal(okm.Len(), 64)
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(empty, empty, 1, 32) {
+		.Ok(dk) => t.Equal(dk.Len(), 32)
+		.Err(e) => t.Fail(e)
+	}
+	match Pbkdf2HmacSha256(empty, empty, 1, 64) {
+		.Ok(dk) => t.Equal(dk.Len(), 64)
+		.Err(e) => t.Fail(e)
+	}
+
+	// Empty plaintext/AAD AEAD round-trips and exact tag sizing
+	match AesGcmSeal(key32, nonce12, empty, empty) {
+		.Ok(sealed) => {
+			t.Equal(sealed.Len(), 16)
+			match AesGcmOpen(key32, nonce12, sealed, empty) {
+				.Ok(plain) => t.Equal(plain.Len(), 0)
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+	match ChaCha20Poly1305Seal(key32, nonce12, empty, empty) {
+		.Ok(sealed) => {
+			t.Equal(sealed.Len(), 16)
+			match ChaCha20Poly1305Open(key32, nonce12, sealed, empty) {
+				.Ok(plain) => t.Equal(plain.Len(), 0)
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+	match XChaCha20Poly1305Seal(key32, nonce24, empty, empty) {
+		.Ok(sealed) => {
+			t.Equal(sealed.Len(), 16)
+			match XChaCha20Poly1305Open(key32, nonce24, sealed, empty) {
+				.Ok(plain) => t.Equal(plain.Len(), 0)
+				.Err(e) => t.Fail(e)
+			}
+		}
+		.Err(e) => t.Fail(e)
+	}
+	let iv16 = RepeatByte(0x44 as U8, 16)
+	match AesCtrCrypt(key32, iv16, empty) {
+		.Ok(ct) => t.Equal(ct.Len(), 0)
+		.Err(e) => t.Fail(e)
+	}
+}
+
+@Test
+fun TestOptimizedKernelTamperAndTruncationAdversarial(t: ^testing.Test) {
+	let empty: List[U8] = []
+	let key32 = RepeatByte(0x5a as U8, 32)
+	let nonce12 = RepeatByte(0x33 as U8, 12)
+	let nonce24 = RepeatByte(0x77 as U8, 24)
+	let aad = StringToBytes("adversarial-aad")
+	let pt = StringToBytes("adversarial payload")
+	let cipher = match AesGcmCipher.New(key32) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+
+	// Tampered/truncated tags must never decrypt or panic for any AEAD variant
+	let aead = match AesGcmSeal(key32, nonce12, pt, aad) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	t.Assert(aad.Len() > 0)
+	match AesGcmOpen(key32, nonce12, SliceBytes(aead, 0, aead.Len() - 1), aad) {
+		.Ok(_) => t.Fail("expected AES-GCM truncated tag rejection")
+		.Err(_) => {}
+	}
+	match cipher.Open(nonce12, FlipBit(aead, 0, 0x01 as U8), aad) {
+		.Ok(_) => t.Fail("expected AesGcmCipher tampered ciphertext rejection")
+		.Err(_) => {}
+	}
+	match cipher.Open(nonce12, FlipBit(aead, aead.Len() - 1, 0x80 as U8), aad) {
+		.Ok(_) => t.Fail("expected AesGcmCipher tampered tag rejection")
+		.Err(_) => {}
+	}
+
+	let caead = match ChaCha20Poly1305Seal(key32, nonce12, pt, aad) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	match ChaCha20Poly1305Open(key32, nonce12, SliceBytes(caead, 0, caead.Len() - 1), aad) {
+		.Ok(_) => t.Fail("expected ChaCha20-Poly1305 truncated tag rejection")
+		.Err(_) => {}
+	}
+	match ChaCha20Poly1305Open(key32, nonce12, FlipBit(caead, 0, 0x80 as U8), aad) {
+		.Ok(_) => t.Fail("expected ChaCha20-Poly1305 tampered ciphertext rejection")
+		.Err(_) => {}
+	}
+	match ChaCha20Poly1305OpenRandom(key32, ZeroBytes(27), empty) {
+		.Ok(_) => t.Fail("expected ChaCha20-Poly1305 random truncated payload rejection")
+		.Err(_) => {}
+	}
+
+	let xaead = match XChaCha20Poly1305Seal(key32, nonce24, pt, aad) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			return
+		}
+	}
+	match XChaCha20Poly1305Open(key32, nonce24, FlipBit(xaead, xaead.Len() - 1, 0x40 as U8), aad) {
+		.Ok(_) => t.Fail("expected XChaCha20-Poly1305 tampered tag rejection")
+		.Err(_) => {}
+	}
+	match XChaCha20Poly1305OpenRandom(key32, ZeroBytes(39), empty) {
+		.Ok(_) => t.Fail("expected XChaCha20-Poly1305 random truncated payload rejection")
+		.Err(_) => {}
+	}
+
+	// Constant-time comparison rejects length mismatch and single-bit differences
+	t.Assert(!ConstantTimeEqual(pt, SliceBytes(pt, 0, pt.Len() - 1)))
+	t.Assert(!ConstantTimeEqual(pt, FlipBit(pt, pt.Len() / 2, 0x02 as U8)))
+	t.Assert(ConstantTimeEqual(empty, empty))
 }

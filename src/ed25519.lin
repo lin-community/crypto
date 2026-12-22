@@ -1,55 +1,52 @@
 //! RFC 8032 Ed25519 digital signatures over twisted Edwards curve `-x^2 + y^2 = 1 + d*x^2*y^2 (mod 2^255 - 19)`.
 
+import core.bits
+import core.mem
+
 // RFC 8032 §5.1: d = -121665/121666 mod (2^255 - 19)
 // Hex (big-endian): 0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3
-// Represented in radix-2^25.5 (10 alternating 26/25-bit limbs).
-fun Ed25519ConstD() -> Fe {
-	Fe{
-		l0: 56195235
-		l1: 13857412
-		l2: 51736253
-		l3: 6949390
-		l4: 114729
-		l5: 24766616
-		l6: 60832955
-		l7: 30306712
-		l8: 48412415
-		l9: 21499315
-	}
+// Represented in radix-2^25.5 (10 alternating 26/25-bit limbs) in .rodata.
+const ED25519_D: Fe = Fe{
+	l0: 56195235
+	l1: 13857412
+	l2: 51736253
+	l3: 6949390
+	l4: 114729
+	l5: 24766616
+	l6: 60832955
+	l7: 30306712
+	l8: 48412415
+	l9: 21499315
 }
 
 // RFC 8032 §5.1.4: 2*d mod (2^255 - 19) used in unified extended point addition
 // Hex (big-endian): 0x2406d9dc56dffce7198e80f2eef3d13000e0149a8283b156ebd69b9426b2f159
-fun Ed25519ConstD2() -> Fe {
-	Fe{
-		l0: 45281625
-		l1: 27714825
-		l2: 36363642
-		l3: 13898781
-		l4: 229458
-		l5: 15978800
-		l6: 54557047
-		l7: 27058993
-		l8: 29715967
-		l9: 9444199
-	}
+const ED25519_D2: Fe = Fe{
+	l0: 45281625
+	l1: 27714825
+	l2: 36363642
+	l3: 13898781
+	l4: 229458
+	l5: 15978800
+	l6: 54557047
+	l7: 27058993
+	l8: 29715967
+	l9: 9444199
 }
 
 // RFC 8032 §5.1.3: sqrt(-1) = 2^((p - 1) / 4) mod (2^255 - 19)
 // Hex (big-endian): 0x2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0
-fun Ed25519ConstSqrtM1() -> Fe {
-	Fe{
-		l0: 34513072
-		l1: 25610706
-		l2: 9377949
-		l3: 3500415
-		l4: 12389472
-		l5: 33281959
-		l6: 41962654
-		l7: 31548777
-		l8: 326685
-		l9: 11406482
-	}
+const ED25519_SQRT_M1: Fe = Fe{
+	l0: 34513072
+	l1: 25610706
+	l2: 9377949
+	l3: 3500415
+	l4: 12389472
+	l5: 33281959
+	l6: 41962654
+	l7: 31548777
+	l8: 326685
+	l9: 11406482
 }
 
 struct GeExtended {
@@ -59,6 +56,7 @@ struct GeExtended {
 	t: Fe
 }
 
+@NoGC
 fun GeIdentity() -> GeExtended {
 	GeExtended{
 		x: FeZero()
@@ -72,53 +70,63 @@ fun GeIdentity() -> GeExtended {
 // Bx = 0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a,
 // By = 0x6666666666666666666666666666666666666666666666666666666666666658,
 // and T = Bx * By mod p in radix-2^25.5 limbs.
-fun GeBasePoint() -> GeExtended {
-	GeExtended{
-		x: Fe{
-			l0: 52811034
-			l1: 25909283
-			l2: 16144682
-			l3: 17082669
-			l4: 27570973
-			l5: 30858332
-			l6: 40966398
-			l7: 8378388
-			l8: 20764389
-			l9: 8758491
-		}
-		y: Fe{
-			l0: 40265304
-			l1: 26843545
-			l2: 13421772
-			l3: 20132659
-			l4: 26843545
-			l5: 6710886
-			l6: 53687091
-			l7: 13421772
-			l8: 40265318
-			l9: 26843545
-		}
-		z: FeOne()
-		t: Fe{
-			l0: 28827043
-			l1: 27438313
-			l2: 39759291
-			l3: 244362
-			l4: 8635006
-			l5: 11264893
-			l6: 19351346
-			l7: 13413597
-			l8: 16611511
-			l9: 27139452
-		}
+const ED25519_BASE: GeExtended = GeExtended{
+	x: Fe{
+		l0: 52811034
+		l1: 25909283
+		l2: 16144682
+		l3: 17082669
+		l4: 27570973
+		l5: 30858332
+		l6: 40966398
+		l7: 8378388
+		l8: 20764389
+		l9: 8758491
+	}
+	y: Fe{
+		l0: 40265304
+		l1: 26843545
+		l2: 13421772
+		l3: 20132659
+		l4: 26843545
+		l5: 6710886
+		l6: 53687091
+		l7: 13421772
+		l8: 40265318
+		l9: 26843545
+	}
+	z: Fe{
+		l0: 1
+		l1: 0
+		l2: 0
+		l3: 0
+		l4: 0
+		l5: 0
+		l6: 0
+		l7: 0
+		l8: 0
+		l9: 0
+	}
+	t: Fe{
+		l0: 28827043
+		l1: 27438313
+		l2: 39759291
+		l3: 244362
+		l4: 8635006
+		l5: 11264893
+		l6: 19351346
+		l7: 13413597
+		l8: 16611511
+		l9: 27139452
 	}
 }
 
 /// Complete unified twisted Edwards point addition (RFC 8032 §5.1.4).
+@NoGC
 fun GeAdd(p: GeExtended, q: GeExtended) -> GeExtended {
 	let a = FeMul(FeSub(p.y, p.x), FeSub(q.y, q.x))
 	let b = FeMul(FeAdd(p.y, p.x), FeAdd(q.y, q.x))
-	let c = FeMul(FeMul(p.t, Ed25519ConstD2()), q.t)
+	let c = FeMul(FeMul(p.t, ED25519_D2), q.t)
 	let zz = FeMul(p.z, q.z)
 	let d = FeAdd(zz, zz)
 	let e = FeSub(b, a)
@@ -134,6 +142,7 @@ fun GeAdd(p: GeExtended, q: GeExtended) -> GeExtended {
 }
 
 /// Twisted Edwards point doubling in extended coordinates (RFC 8032 §5.1.4).
+@NoGC
 fun GeDouble(p: GeExtended) -> GeExtended {
 	let a = FeSq(p.x)
 	let b = FeSq(p.y)
@@ -151,6 +160,7 @@ fun GeDouble(p: GeExtended) -> GeExtended {
 	}
 }
 
+@NoGC
 fun GeCSelect(a: GeExtended, b: GeExtended, choice: I64) -> GeExtended {
 	GeExtended{
 		x: FeCSelect(a.x, b.x, choice)
@@ -161,7 +171,8 @@ fun GeCSelect(a: GeExtended, b: GeExtended, choice: I64) -> GeExtended {
 }
 
 /// Constant-time scalar multiplication `[scalar]point` for a 32-byte little-endian scalar.
-fun GeScalarMult(scalar: List[U8], point: GeExtended) -> GeExtended {
+@NoGC
+fun GeScalarMult(scalar: Slice[U8], point: GeExtended) -> GeExtended {
 	var acc = GeIdentity()
 	var bit: I64 = 255
 	for bit >= 0 {
@@ -174,11 +185,13 @@ fun GeScalarMult(scalar: List[U8], point: GeExtended) -> GeExtended {
 	acc
 }
 
+@NoGC
 fun GeEqual(p: GeExtended, q: GeExtended) -> Bool {
 	FeEqual(FeMul(p.x, q.z), FeMul(q.x, p.z)) && FeEqual(FeMul(p.y, q.z), FeMul(q.y, p.z))
 }
 
 /// Returns `true` iff `p` lies in the 8-element small-order (torsion) subgroup (`[8]p == identity`).
+@NoGC
 fun GeIsSmallOrder(p: GeExtended) -> Bool {
 	let p2 = GeDouble(p)
 	let p4 = GeDouble(p2)
@@ -186,18 +199,20 @@ fun GeIsSmallOrder(p: GeExtended) -> Bool {
 	GeEqual(p8, GeIdentity())
 }
 
-fun GeToBytes(p: GeExtended) -> List[U8] {
+@NoGC
+fun GeToBytes(p: GeExtended) -> Array[U8, 32] {
 	let recip = FeInvert(p.z)
 	let x = FeMul(p.x, recip)
 	let y = FeMul(p.y, recip)
-	let s = FeToBytes(y)
+	var s = FeToBytes(y)
 	let sign = FeIsNegative(x)
-	s.Set(31, s[31] ^ sign << 7)
+	s[31] = s[31] ^ sign << 7
 	s
 }
 
 /// Returns `true` iff 32-byte little-endian `yBytes` (with bit 255 already cleared) satisfies `y < 2^255 - 19`.
-fun IsCanonicalFieldBytes(yBytes: List[U8]) -> Bool {
+@NoGC
+fun IsCanonicalFieldBytes(yBytes: Slice[U8]) -> Bool {
 	// p = 2^255 - 19 = 0x7fff...ffed in big-endian
 	if yBytes[31] != 0x7f as U8 { return yBytes[31] < 0x7f as U8 }
 	var i: I64 = 30
@@ -209,22 +224,25 @@ fun IsCanonicalFieldBytes(yBytes: List[U8]) -> Bool {
 }
 
 /// Strictly decodes a 32-byte compressed Ed25519 point (rejects non-canonical `y >= p` and non-canonical `-0`).
-fun GeFromBytes(s: List[U8]) -> GeExtended ! String {
+@NoGC
+fun GeFromBytes(s: Slice[U8]) -> GeExtended ! String {
 	if s.Len() != 32 { return .Err("ed25519: point encoding must be 32 bytes") }
 	let signBit = s[31] >> 7 & 1 as U8
-	let yBytes: List[U8] = []
-	for b in s {
-		yBytes.Push(b)
+	var yBytes: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	var i: I64 = 0
+	for i < 32 {
+		yBytes[i] = s[i]
+		i += 1
 	}
-	yBytes.Set(31, yBytes[31] & 0x7f as U8)
-	if !IsCanonicalFieldBytes(yBytes) {
+	yBytes[31] = yBytes[31] & 0x7f as U8
+	if !IsCanonicalFieldBytes(yBytes.AsSlice()) {
 		return .Err("ed25519: non-canonical y coordinate")
 	}
 
-	let y = FeFromBytes(yBytes)
+	let y = FeFromBytes(yBytes.AsSlice())
 	let y2 = FeSq(y)
 	let u = FeSub(y2, FeOne())
-	let v = FeAdd(FeMul(Ed25519ConstD(), y2), FeOne())
+	let v = FeAdd(FeMul(ED25519_D, y2), FeOne())
 	let v3 = FeMul(FeSq(v), v)
 	let v7 = FeMul(FeSq(v3), v)
 	var x = FeMul(FeMul(u, v3), FePow22523(FeMul(u, v7)))
@@ -232,7 +250,7 @@ fun GeFromBytes(s: List[U8]) -> GeExtended ! String {
 	let vx2 = FeMul(v, FeSq(x))
 	if !FeEqual(vx2, u) {
 		if FeEqual(vx2, FeNeg(u)) {
-			x = FeMul(x, Ed25519ConstSqrtM1())
+			x = FeMul(x, ED25519_SQRT_M1)
 		} else {
 			return .Err("ed25519: point is not on curve")
 		}
@@ -257,26 +275,27 @@ fun GeFromBytes(s: List[U8]) -> GeExtended ! String {
 // RFC 8032 §5.1: L = 0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed
 // ---------------------------------------------------------------------------
 
-fun Ed25519OrderWords() -> Array[U64, 9] {
-	[0x5cf5d3ed as U64, 0x5812631a as U64, 0xa2f79cd6 as U64, 0x14def9de as U64, 0 as U64, 0 as U64, 0 as U64, 0x10000000 as U64, 0 as U64]
-}
+// L in 32-bit little-endian limbs followed by zero padding limb.
+const ED25519_ORDER: Slice[U64] = [0x5cf5d3ed as U64, 0x5812631a as U64, 0xa2f79cd6 as U64, 0x14def9de as U64, 0 as U64, 0 as U64, 0 as U64, 0x10000000 as U64, 0 as U64]
 
 /// Returns `true` iff 32-byte little-endian `s` satisfies `s < L` (strict canonical RFC 8032 check).
-fun ScIsCanonical(s: List[U8]) -> Bool {
+@NoGC
+fun ScIsCanonical(s: Slice[U8]) -> Bool {
 	if s.Len() != 32 { return false }
-	let lWords = Ed25519OrderWords()
+	let order = ED25519_ORDER
 	var i: I64 = 7
 	for i >= 0 {
 		let w = ReadLeU32(s, i * 4) as U64
-		if w != lWords[i] { return w < lWords[i] }
+		if w != order[i] { return w < order[i] }
 		i -= 1
 	}
 	false
 }
 
 /// Branchless constant-time reduction of a little-endian multi-limb integer (32-bit limbs) modulo `L`.
-fun ScReduceWords(words: List[U64], totalBits: I64) -> List[U8] {
-	let lWords = Ed25519OrderWords()
+@NoGC
+fun ScReduceWordsArr(words: Slice[U64], totalBits: I64) -> Array[U8, 32] {
+	let order = ED25519_ORDER
 	var rem: Array[U64, 9] = Array.Zero()
 	var diff: Array[U64, 9] = Array.Zero()
 	let mask32: U64 = 0xFFFFFFFF as U64
@@ -290,7 +309,7 @@ fun ScReduceWords(words: List[U64], totalBits: I64) -> List[U8] {
 		for i < 9 {
 			let next = rem[i] << 1 | carry
 			carry = next >> 32
-			rem.Set(i, next & mask32)
+			rem[i] = next & mask32
 			i += 1
 		}
 
@@ -298,10 +317,10 @@ fun ScReduceWords(words: List[U64], totalBits: I64) -> List[U8] {
 		var borrow: U64 = 0 as U64
 		i = 0
 		for i < 9 {
-			let sub = lWords[i] + borrow
+			let sub = order[i] + borrow
 			let raw = rem[i] - sub
 			borrow = raw >> 63
-			diff.Set(i, raw & mask32)
+			diff[i] = raw & mask32
 			i += 1
 		}
 
@@ -310,52 +329,57 @@ fun ScReduceWords(words: List[U64], totalBits: I64) -> List[U8] {
 		let invMask = mask ^ 0xFFFFFFFFFFFFFFFF as U64
 		i = 0
 		for i < 9 {
-			rem.Set(i, rem[i] & invMask | diff[i] & mask)
+			rem[i] = rem[i] & invMask | diff[i] & mask
 			i += 1
 		}
 
 		bit -= 1
 	}
 
-	let out: List[U8] = []
-	var j: I64 = 0
-	for j < 8 {
-		PushLeU32(out, (rem[j] & mask32) as U32)
-		j += 1
+	var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	unsafe {
+		let op = out.AsPtr()
+		var j: I64 = 0
+		for j < 8 {
+			bits.WriteU32LE(op, j * 4, (rem[j] & mask32) as U32)
+			j += 1
+		}
 	}
 	out
 }
 
-/// Reduces a 64-byte little-endian integer (e.g. SHA-512 output) modulo `L` into 32 canonical bytes.
-fun ScReduce64(h: List[U8]) -> List[U8] {
-	let words: List[U64] = []
+@NoGC
+fun ScReduce64Arr(h: Slice[U8]) -> Array[U8, 32] {
+	var words: Array[U64, 16] = Array.Zero()
 	var i: I64 = 0
 	for i < 16 {
-		words.Push(ReadLeU32(h, i * 4) as U64)
+		words[i] = ReadLeU32(h, i * 4) as U64
 		i += 1
 	}
-	ScReduceWords(words, 512)
+	ScReduceWordsArr(words.AsSlice(), 512)
+}
+
+/// Reduces a 64-byte little-endian integer (e.g. SHA-512 output) modulo `L` into 32 canonical bytes.
+fun ScReduce64(h: List[U8]) -> List[U8] {
+	let out = ScReduce64Arr(h.AsSlice())
+	BytesFromSlice(out.AsSlice())
 }
 
 /// Computes `(a * b + c) mod L` for 32-byte little-endian scalars `a`, `b`, `c`.
-fun ScMulAdd(a: List[U8], b: List[U8], c: List[U8]) -> List[U8] {
+@NoGC
+fun ScMulAdd(a: Slice[U8], b: Slice[U8], c: Slice[U8]) -> Array[U8, 32] {
 	var aw: Array[U64, 8] = Array.Zero()
 	var bw: Array[U64, 8] = Array.Zero()
 	var cw: Array[U64, 8] = Array.Zero()
 	var i: I64 = 0
 	for i < 8 {
-		aw.Set(i, ReadLeU32(a, i * 4) as U64)
-		bw.Set(i, ReadLeU32(b, i * 4) as U64)
-		cw.Set(i, ReadLeU32(c, i * 4) as U64)
+		aw[i] = ReadLeU32(a, i * 4) as U64
+		bw[i] = ReadLeU32(b, i * 4) as U64
+		cw[i] = ReadLeU32(c, i * 4) as U64
 		i += 1
 	}
 
-	let prod: List[U64] = []
-	i = 0
-	for i < 17 {
-		prod.Push(0 as U64)
-		i += 1
-	}
+	var prod: Array[U64, 17] = Array.Zero()
 	let mask32: U64 = 0xFFFFFFFF as U64
 
 	i = 0
@@ -364,11 +388,11 @@ fun ScMulAdd(a: List[U8], b: List[U8], c: List[U8]) -> List[U8] {
 		var j: I64 = 0
 		for j < 8 {
 			let sum = prod[i + j] + aw[i] * bw[j] + carry
-			prod.Set(i + j, sum & mask32)
+			prod[i + j] = sum & mask32
 			carry = sum >> 32
 			j += 1
 		}
-		prod.Set(i + 8, prod[i + 8] + carry)
+		prod[i + 8] = prod[i + 8] + carry
 		i += 1
 	}
 
@@ -378,18 +402,24 @@ fun ScMulAdd(a: List[U8], b: List[U8], c: List[U8]) -> List[U8] {
 	for i < 17 {
 		let cv = if i < 8 { cw[i] } else { 0 as U64 }
 		let sum = prod[i] + cv + carry
-		prod.Set(i, sum & mask32)
+		prod[i] = sum & mask32
 		carry = sum >> 32
 		i += 1
 	}
 
-	ScReduceWords(prod, 513)
+	ScReduceWordsArr(prod.AsSlice(), 513)
 }
 
-fun ClampEd25519Scalar(digestPrefix: List[U8]) -> List[U8] {
-	let s = SliceBytes(digestPrefix, 0, 32)
-	s.Set(0, s[0] & 248 as U8)
-	s.Set(31, s[31] & 127 as U8 | 64 as U8)
+@NoGC
+fun ClampEd25519Scalar(digestPrefix: Slice[U8]) -> Array[U8, 32] {
+	var s: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	var i: I64 = 0
+	for i < 32 {
+		s[i] = digestPrefix[i]
+		i += 1
+	}
+	s[0] = s[0] & 248 as U8
+	s[31] = s[31] & 127 as U8 | 64 as U8
 	s
 }
 
@@ -431,18 +461,36 @@ def Ed25519KeyPair {
 	}
 }
 
+@NoGC
+fun Ed25519KeyPairFromSeedCore(seed: List[U8], outPriv: List[U8], outPub: List[U8]) {
+	let h = Sha512DigestArray(seed.AsSlice())
+	let a = ClampEd25519Scalar(h.AsSlice()[0..32])
+	let pubArr = GeToBytes(GeScalarMult(a.AsSlice(), ED25519_BASE))
+	fixed (seed, outPriv, outPub) {
+		unsafe {
+			mem.Copy(outPub.AsPtr(), pubArr.AsPtr(), 32)
+			mem.Copy(outPriv.AsPtr(), seed.AsPtr(), 32)
+			mem.Copy(outPriv.AsPtr() + 32, pubArr.AsPtr(), 32)
+			mem.Zero(h.AsPtr(), 64)
+			mem.Zero(a.AsPtr(), 32)
+		}
+	}
+}
+
 /// Derives an RFC 8032 Ed25519 key pair deterministically from a 32-byte `seed`.
 pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Ed25519KeyPair ! String {
 	if seed.Len() != 32 { return .Err("ed25519: seed must be 32 bytes") }
-	let h = Sha512(seed)
-	let a = ClampEd25519Scalar(h)
-	let pubPoint = GeScalarMult(a, GeBasePoint())
-	let pubBytes = GeToBytes(pubPoint)
-	Zeroize(h)
-	Zeroize(a)
-	let seedCopy = SliceBytes(seed, 0, 32)
-	let privKey = ConcatBytes(seedCopy, pubBytes)
-	.Ok(Ed25519KeyPair{ seed: seedCopy; publicKey: pubBytes; privateKey: privKey })
+	let seedCopy = BytesFromSlice(seed.AsSlice())
+	let pubList = List[U8].WithCapacity(32)
+	unsafe {
+		pubList.SetLen(32)
+	}
+	let privKey = List[U8].WithCapacity(64)
+	unsafe {
+		privKey.SetLen(64)
+	}
+	Ed25519KeyPairFromSeedCore(seedCopy, privKey, pubList)
+	.Ok(Ed25519KeyPair{ seed: seedCopy; publicKey: pubList; privateKey: privKey })
 }
 
 /// Signs `message` using RFC 8032 Ed25519.
@@ -452,38 +500,60 @@ pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> List[U8] !
 	if keyLen != 32 && keyLen != 64 {
 		return .Err("ed25519: signing key must be a 32-byte seed or 64-byte private key")
 	}
-	let seed = SliceBytes(seedOrPrivateKey, 0, 32)
-	let h = Sha512(seed)
-	let a = ClampEd25519Scalar(h)
-	let prefix = SliceBytes(h, 32, 64)
-	let pubBytes = if keyLen == 64 { SliceBytes(seedOrPrivateKey, 32, 64) } else { GeToBytes(GeScalarMult(a, GeBasePoint())) }
+	let raw = seedOrPrivateKey.AsSlice()
+	var seed: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 {
+		seed[i] = raw[i]
+		i += 1
+	}
+	let h = Sha512DigestArray(seed.AsSlice())
+	let a = ClampEd25519Scalar(h.AsSlice()[0..32])
+	let prefix = h.AsSlice()[32..64]
+	var pubArr: Array[U8, 32] = Array.Zero()
+	if keyLen == 64 {
+		i = 0
+		for i < 32 {
+			pubArr[i] = raw[32 + i]
+			i += 1
+		}
+	} else {
+		pubArr = GeToBytes(GeScalarMult(a.AsSlice(), ED25519_BASE))
+	}
 
 	// r = SHA-512(prefix || message) mod L
-	var rHasher = Sha512Hasher.New()
-	rHasher.Write(prefix)
-	rHasher.Write(message)
-	let rDigest = rHasher.Finalize()
-	let r = ScReduce64(rDigest)
+	let rDigest = Sha512DigestArray2(prefix, message.AsSlice())
+	let r = ScReduce64Arr(rDigest.AsSlice())
 
 	// R = [r]B
-	let rBytes = GeToBytes(GeScalarMult(r, GeBasePoint()))
+	let rBytes = GeToBytes(GeScalarMult(r.AsSlice(), ED25519_BASE))
 
 	// k = SHA-512(R || A || message) mod L
-	var kHasher = Sha512Hasher.New()
-	kHasher.Write(rBytes)
-	kHasher.Write(pubBytes)
-	kHasher.Write(message)
-	let k = ScReduce64(kHasher.Finalize())
+	let kDigest = Sha512DigestArray3(rBytes.AsSlice(), pubArr.AsSlice(), message.AsSlice())
+	let k = ScReduce64Arr(kDigest.AsSlice())
 
 	// S = (r + k * a) mod L
-	let sBytes = ScMulAdd(k, a, r)
-	Zeroize(seed)
-	Zeroize(h)
-	Zeroize(a)
-	Zeroize(prefix)
-	Zeroize(rDigest)
-	Zeroize(r)
-	.Ok(ConcatBytes(rBytes, sBytes))
+	let sBytes = ScMulAdd(k.AsSlice(), a.AsSlice(), r.AsSlice())
+	let out = List[U8].WithCapacity(64)
+	unsafe {
+		out.SetLen(64)
+		fixed (out) {
+			let op = out.AsPtr()
+			mem.Copy(op, rBytes.AsPtr(), 32)
+			mem.Copy(op + 32, sBytes.AsPtr(), 32)
+		}
+	}
+	unsafe {
+		mem.Zero(seed.AsPtr(), 32)
+		mem.Zero(h.AsPtr(), 64)
+		mem.Zero(a.AsPtr(), 32)
+		mem.Zero(rDigest.AsPtr(), 64)
+		mem.Zero(r.AsPtr(), 32)
+		mem.Zero(kDigest.AsPtr(), 64)
+		mem.Zero(k.AsPtr(), 32)
+		mem.Zero(sBytes.AsPtr(), 32)
+	}
+	.Ok(out)
 }
 
 /// Verifies an RFC 8032 Ed25519 `signature` (64 bytes) for `message` under `publicKey` (32 bytes),
@@ -496,13 +566,14 @@ pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: L
 	if publicKey.Len() != 32 { return .Err("ed25519: public key must be 32 bytes") }
 	if signature.Len() != 64 { return .Err("ed25519: signature must be 64 bytes") }
 
-	let rBytes = SliceBytes(signature, 0, 32)
-	let sBytes = SliceBytes(signature, 32, 64)
+	let sig = signature.AsSlice()
+	let rBytes = sig[0..32]
+	let sBytes = sig[32..64]
 	if !ScIsCanonical(sBytes) {
 		return .Err("ed25519: non-canonical signature scalar S >= L")
 	}
 
-	let pubPoint = try GeFromBytes(publicKey)
+	let pubPoint = try GeFromBytes(publicKey.AsSlice())
 	if GeIsSmallOrder(pubPoint) {
 		return .Err("ed25519: public key is a small-order point")
 	}
@@ -512,15 +583,22 @@ pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: L
 		return .Err("ed25519: signature R is a small-order point")
 	}
 
-	var kHasher = Sha512Hasher.New()
-	kHasher.Write(rBytes)
-	kHasher.Write(publicKey)
-	kHasher.Write(message)
-	let k = ScReduce64(kHasher.Finalize())
+	let kDigest = Sha512DigestArray3(rBytes, publicKey.AsSlice(), message.AsSlice())
+	let k = ScReduce64Arr(kDigest.AsSlice())
 
-	let lhs = GeScalarMult(sBytes, GeBasePoint())
-	let rhs = GeAdd(rPoint, GeScalarMult(k, pubPoint))
-	if !GeEqual(lhs, rhs) { return .Err("ed25519: signature verification failed") }
+	let lhs = GeScalarMult(sBytes, ED25519_BASE)
+	let rhs = GeAdd(rPoint, GeScalarMult(k.AsSlice(), pubPoint))
+	if !GeEqual(lhs, rhs) {
+		unsafe {
+			mem.Zero(kDigest.AsPtr(), 64)
+			mem.Zero(k.AsPtr(), 32)
+		}
+		return .Err("ed25519: signature verification failed")
+	}
+	unsafe {
+		mem.Zero(kDigest.AsPtr(), 64)
+		mem.Zero(k.AsPtr(), 32)
+	}
 	.Ok(.())
 }
 

@@ -3,6 +3,9 @@
 //! Uses radix-2^25.5 representation (10 signed 64-bit limbs alternating 26-bit and 25-bit widths)
 //! for overflow-free, constant-time pure-Lin execution without requiring 128-bit integers.
 
+import core.bits
+import core.mem
+
 // RFC 7748 §5: a24 = (A - 2) / 4 = (486662 - 2) / 4 = 121665 (0x1db41)
 const CURVE25519_A24: I64 = 121665
 
@@ -19,6 +22,8 @@ struct Fe {
 	l9: I64
 }
 
+@NoGC
+@Inline
 fun FeZero() -> Fe {
 	Fe{
 		l0: 0
@@ -34,6 +39,8 @@ fun FeZero() -> Fe {
 	}
 }
 
+@NoGC
+@Inline
 fun FeOne() -> Fe {
 	Fe{
 		l0: 1
@@ -49,6 +56,8 @@ fun FeOne() -> Fe {
 	}
 }
 
+@NoGC
+@Inline
 fun FeCarry(f: Fe) -> Fe {
 	var h0 = f.l0
 	var h1 = f.l1
@@ -118,6 +127,8 @@ fun FeCarry(f: Fe) -> Fe {
 	}
 }
 
+@NoGC
+@Inline
 fun FeAdd(a: Fe, b: Fe) -> Fe {
 	Fe{
 		l0: a.l0 + b.l0
@@ -133,6 +144,8 @@ fun FeAdd(a: Fe, b: Fe) -> Fe {
 	}
 }
 
+@NoGC
+@Inline
 fun FeSub(a: Fe, b: Fe) -> Fe {
 	Fe{
 		l0: a.l0 - b.l0
@@ -148,6 +161,8 @@ fun FeSub(a: Fe, b: Fe) -> Fe {
 	}
 }
 
+@NoGC
+@Inline
 fun FeNeg(a: Fe) -> Fe {
 	Fe{
 		l0: -a.l0
@@ -163,6 +178,7 @@ fun FeNeg(a: Fe) -> Fe {
 	}
 }
 
+@NoGC
 fun FeMul(f: Fe, g: Fe) -> Fe {
 	let f0 = f.l0
 	let f1 = f.l1
@@ -227,10 +243,12 @@ fun FeMul(f: Fe, g: Fe) -> Fe {
 	})
 }
 
+@NoGC
 fun FeSq(f: Fe) -> Fe {
 	FeMul(f, f)
 }
 
+@NoGC
 fun FeSqN(f: Fe, n: I64) -> Fe {
 	var r = f
 	var i: I64 = 0
@@ -241,6 +259,8 @@ fun FeSqN(f: Fe, n: I64) -> Fe {
 	r
 }
 
+@NoGC
+@Inline
 fun FeMulA24(f: Fe) -> Fe {
 	FeCarry(Fe{
 		l0: f.l0 * CURVE25519_A24
@@ -257,7 +277,9 @@ fun FeMulA24(f: Fe) -> Fe {
 }
 
 /// Decodes 32 little-endian bytes into a field element, masking bit 255 per RFC 7748 §5.
-fun FeFromBytes(s: List[U8]) -> Fe {
+@NoGC
+@Inline
+fun FeFromBytes(s: Slice[U8]) -> Fe {
 	let m26: I64 = 0x3ffffff
 	let m25: I64 = 0x1ffffff
 	let h0 = ReadLeU32(s, 0) as I64 & m26
@@ -285,7 +307,9 @@ fun FeFromBytes(s: List[U8]) -> Fe {
 }
 
 /// Canonically encodes a field element in `[0, 2^255 - 19)` as 32 little-endian bytes.
-fun FeToBytes(f: Fe) -> List[U8] {
+@NoGC
+@Inline
+fun FeToBytes(f: Fe) -> Array[U8, 32] {
 	let c = FeCarry(f)
 	var h0 = c.l0
 	var h1 = c.l1
@@ -357,15 +381,19 @@ fun FeToBytes(f: Fe) -> List[U8] {
 	let w2 = u5 | u6 << 25 | u7 << 51
 	let w3 = u7 >> 13 | u8 << 12 | u9 << 38
 
-	let out: List[U8] = []
-	PushLeU64(out, w0)
-	PushLeU64(out, w1)
-	PushLeU64(out, w2)
-	PushLeU64(out, w3)
+	var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	unsafe {
+		let op = out.AsPtr()
+		bits.WriteU64LE(op, 0, w0)
+		bits.WriteU64LE(op, 8, w1)
+		bits.WriteU64LE(op, 16, w2)
+		bits.WriteU64LE(op, 24, w3)
+	}
 	out
 }
 
 /// Computes `z^(2^252 - 3) mod p`.
+@NoGC
 fun FePow22523(z: Fe) -> Fe {
 	let z2 = FeSq(z)
 	let z8 = FeSqN(z2, 2)
@@ -385,27 +413,39 @@ fun FePow22523(z: Fe) -> Fe {
 }
 
 /// Computes `z^(p - 2) = z^(2^255 - 21) mod p` (returns 0 if `z == 0`).
+@NoGC
 fun FeInvert(z: Fe) -> Fe {
 	let t = FeSqN(FePow22523(z), 3) // z^(2^255 - 24)
 	let z3 = FeMul(FeSq(z), z)
 	FeMul(t, z3)
 }
 
+@NoGC
+@Inline
 fun FeIsZero(f: Fe) -> Bool {
 	let bs = FeToBytes(f)
 	var acc: U8 = 0 as U8
-	for b in bs {
-		acc = acc | b
+	var i: I64 = 0
+	for i < 32 {
+		acc = acc | bs[i]
+		i += 1
 	}
 	acc == 0 as U8
 }
 
+@NoGC
+@Inline
 fun FeIsNegative(f: Fe) -> U8 {
-	FeToBytes(f)[0] & 1 as U8
+	let bs = FeToBytes(f)
+	bs[0] & 1 as U8
 }
 
+@NoGC
+@Inline
 fun FeEqual(a: Fe, b: Fe) -> Bool {
-	ConstantTimeEqual(FeToBytes(a), FeToBytes(b))
+	let ba = FeToBytes(a)
+	let bb = FeToBytes(b)
+	ConstantTimeEqualSlice(ba.AsSlice(), bb.AsSlice())
 }
 
 struct FePair {
@@ -414,6 +454,8 @@ struct FePair {
 }
 
 /// Branchless constant-time conditional swap of two field elements.
+@NoGC
+@Inline
 fun FeCSwap(a: Fe, b: Fe, swap: I64) -> FePair {
 	let mask = 0 - (swap & 1)
 	let t0 = mask & (a.l0 ^ b.l0)
@@ -455,6 +497,8 @@ fun FeCSwap(a: Fe, b: Fe, swap: I64) -> FePair {
 }
 
 /// Branchless constant-time conditional select: returns `b` when `choice == 1`, `a` when `choice == 0`.
+@NoGC
+@Inline
 fun FeCSelect(a: Fe, b: Fe, choice: I64) -> Fe {
 	let mask = 0 - (choice & 1)
 	Fe{

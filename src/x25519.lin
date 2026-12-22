@@ -1,28 +1,31 @@
 //! RFC 7748 X25519 elliptic curve Diffie-Hellman key agreement.
 
+import core.mem
+
 /// Constant-time check returning `true` iff every byte in `bytes` is zero.
+@NoGC
 pub fun X25519IsAllZero(bytes: List[U8]) -> Bool {
+	let s = bytes.AsSlice()
 	var acc: U8 = 0 as U8
-	for b in bytes {
-		acc = acc | b
+	var i: I64 = 0
+	for i < s.Len() {
+		acc = acc | s[i]
+		i += 1
 	}
 	acc == 0 as U8
 }
 
-/// Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using a constant-time Montgomery ladder.
-///
-/// For key agreement, prefer `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) to reject low-order points.
-pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
-	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
-	if uCoord.Len() != 32 { return .Err("x25519: u-coordinate must be 32 bytes") }
-
-	// Clamp scalar per RFC 7748 §5
-	let k: List[U8] = []
-	for b in scalar {
-		k.Push(b)
+@NoGC
+fun X25519Core(scalar: Slice[U8], uCoord: Slice[U8]) -> Array[U8, 32] {
+	// Clamp scalar per RFC 7748 §5 on the stack (caller input is left untouched).
+	var k: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	var i: I64 = 0
+	for i < 32 {
+		k[i] = scalar[i]
+		i += 1
 	}
-	k.Set(0, k[0] & 248 as U8)
-	k.Set(31, k[31] & 127 as U8 | 64 as U8)
+	k[0] = k[0] & 248 as U8
+	k[31] = k[31] & 127 as U8 | 64 as U8
 
 	let x1 = FeFromBytes(uCoord)
 	var x2 = FeOne()
@@ -65,16 +68,30 @@ pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
 	let pzEnd = FeCSwap(z2, z3, swap)
 	z2 = pzEnd.a
 
-	Zeroize(k)
+	unsafe {
+		mem.Zero(k.AsPtr(), 32)
+	}
 	let out = FeMul(x2, FeInvert(z2))
-	.Ok(FeToBytes(out))
+	FeToBytes(out)
+}
+
+/// Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using a constant-time Montgomery ladder.
+///
+/// For key agreement, prefer `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) to reject low-order points.
+pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
+	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
+	if uCoord.Len() != 32 { return .Err("x25519: u-coordinate must be 32 bytes") }
+	let raw = X25519Core(scalar.AsSlice(), uCoord.AsSlice())
+	.Ok(BytesFromSlice(raw.AsSlice()))
 }
 
 /// Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`).
 pub fun X25519Base(scalar: List[U8]) -> List[U8] ! String {
-	let base = ZeroBytes(32)
-	base.Set(0, 9 as U8)
-	X25519(scalar, base)
+	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
+	var base: Array[U8, 32] = Array.Zero()
+	base[0] = 9 as U8
+	let raw = X25519Core(scalar.AsSlice(), base.AsSlice())
+	.Ok(BytesFromSlice(raw.AsSlice()))
 }
 
 /// Computes an X25519 ECDH shared secret and rejects low-order peer points that produce an all-zero output (RFC 7748 §6.1).
