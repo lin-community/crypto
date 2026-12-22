@@ -38,7 +38,7 @@ Add `crypto` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/crypto" = "0.1.7"
+"lin-community/crypto" = "0.1.8"
 ```
 
 ## Quick Start
