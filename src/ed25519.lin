@@ -2,6 +2,7 @@
 
 import core.bits
 import core.mem
+import std.crypto as scrypto
 
 // RFC 8032 §5.1: d = -121665/121666 mod (2^255 - 19)
 // Hex (big-endian): 0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3
@@ -462,34 +463,25 @@ def Ed25519KeyPair {
 }
 
 @NoGC
-fun Ed25519KeyPairFromSeedCore(seed: List[U8], outPriv: List[U8], outPub: List[U8]) {
-	let h = Sha512DigestArray(seed.AsSlice())
-	let a = ClampEd25519Scalar(h.AsSlice()[0..32])
-	let pubArr = GeToBytes(GeScalarMult(a.AsSlice(), ED25519_BASE))
-	fixed (seed, outPriv, outPub) {
-		unsafe {
-			mem.Copy(outPub.AsPtr(), pubArr.AsPtr(), 32)
-			mem.Copy(outPriv.AsPtr(), seed.AsPtr(), 32)
-			mem.Copy(outPriv.AsPtr() + 32, pubArr.AsPtr(), 32)
-			mem.Zero(h.AsPtr(), 64)
-			mem.Zero(a.AsPtr(), 32)
-		}
+fun CopyToArray64(src: Slice[U8]) -> Array[U8, 64] {
+	var out: Array[U8, 64] = Array.Zero()
+	var i: I64 = 0
+	for i < 64 {
+		out[i] = src[i]
+		i += 1
 	}
+	out
 }
 
 /// Derives an RFC 8032 Ed25519 key pair deterministically from a 32-byte `seed`.
 pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Ed25519KeyPair ! String {
 	if seed.Len() != 32 { return .Err("ed25519: seed must be 32 bytes") }
 	let seedCopy = BytesFromSlice(seed.AsSlice())
-	let pubList = List[U8].WithCapacity(32)
-	unsafe {
-		pubList.SetLen(32)
-	}
-	let privKey = List[U8].WithCapacity(64)
-	unsafe {
-		privKey.SetLen(64)
-	}
-	Ed25519KeyPairFromSeedCore(seedCopy, privKey, pubList)
+	var seedArr = CopyToArray32(seedCopy.AsSlice())
+	let pubArr = scrypto.Ed25519PublicKey(seedArr)
+	scrypto.Zeroize(seedArr.AsSlice())
+	let pubList = BytesFromSlice(pubArr.AsSlice())
+	let privKey = ConcatBytes(seedCopy, pubList)
 	.Ok(Ed25519KeyPair{ seed: seedCopy; publicKey: pubList; privateKey: privKey })
 }
 
@@ -501,25 +493,17 @@ pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> List[U8] !
 		return .Err("ed25519: signing key must be a 32-byte seed or 64-byte private key")
 	}
 	let raw = seedOrPrivateKey.AsSlice()
-	var seed: Array[U8, 32] = Array.Zero()
-	var i: I64 = 0
-	for i < 32 {
-		seed[i] = raw[i]
-		i += 1
+	if keyLen == 32 {
+		var seedArr = CopyToArray32(raw)
+		let sig = scrypto.Ed25519Sign(seedArr, message.AsSlice())
+		scrypto.Zeroize(seedArr.AsSlice())
+		return .Ok(BytesFromSlice(sig.AsSlice()))
 	}
+	var seed: Array[U8, 32] = CopyToArray32(raw[0..32])
 	let h = Sha512DigestArray(seed.AsSlice())
 	let a = ClampEd25519Scalar(h.AsSlice()[0..32])
 	let prefix = h.AsSlice()[32..64]
-	var pubArr: Array[U8, 32] = Array.Zero()
-	if keyLen == 64 {
-		i = 0
-		for i < 32 {
-			pubArr[i] = raw[32 + i]
-			i += 1
-		}
-	} else {
-		pubArr = GeToBytes(GeScalarMult(a.AsSlice(), ED25519_BASE))
-	}
+	let pubArr: Array[U8, 32] = CopyToArray32(raw[32..64])
 
 	// r = SHA-512(prefix || message) mod L
 	let rDigest = Sha512DigestArray2(prefix, message.AsSlice())
@@ -583,21 +567,10 @@ pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: L
 		return .Err("ed25519: signature R is a small-order point")
 	}
 
-	let kDigest = Sha512DigestArray3(rBytes, publicKey.AsSlice(), message.AsSlice())
-	let k = ScReduce64Arr(kDigest.AsSlice())
-
-	let lhs = GeScalarMult(sBytes, ED25519_BASE)
-	let rhs = GeAdd(rPoint, GeScalarMult(k.AsSlice(), pubPoint))
-	if !GeEqual(lhs, rhs) {
-		unsafe {
-			mem.Zero(kDigest.AsPtr(), 64)
-			mem.Zero(k.AsPtr(), 32)
-		}
+	let pubArr = CopyToArray32(publicKey.AsSlice())
+	let sigArr = CopyToArray64(sig)
+	if !scrypto.Ed25519Verify(pubArr, message.AsSlice(), sigArr) {
 		return .Err("ed25519: signature verification failed")
-	}
-	unsafe {
-		mem.Zero(kDigest.AsPtr(), 64)
-		mem.Zero(k.AsPtr(), 32)
 	}
 	.Ok(.())
 }

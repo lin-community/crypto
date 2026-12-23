@@ -1,6 +1,6 @@
-//! RFC 7748 X25519 elliptic curve Diffie-Hellman key agreement.
+//! RFC 7748 X25519 elliptic curve Diffie-Hellman key agreement (delegated to `std.crypto`).
 
-import core.mem
+import std.crypto as scrypto
 
 /// Constant-time check returning `true` iff every byte in `bytes` is zero.
 @NoGC
@@ -16,91 +16,60 @@ pub fun X25519IsAllZero(bytes: List[U8]) -> Bool {
 }
 
 @NoGC
-fun X25519Core(scalar: Slice[U8], uCoord: Slice[U8]) -> Array[U8, 32] {
-	// Clamp scalar per RFC 7748 §5 on the stack (caller input is left untouched).
-	var k: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+fun CopyToArray32(src: Slice[U8]) -> Array[U8, 32] {
+	var out: Array[U8, 32] = Array.Zero()
 	var i: I64 = 0
 	for i < 32 {
-		k[i] = scalar[i]
+		out[i] = src[i]
 		i += 1
 	}
-	k[0] = k[0] & 248 as U8
-	k[31] = k[31] & 127 as U8 | 64 as U8
-
-	let x1 = FeFromBytes(uCoord)
-	var x2 = FeOne()
-	var z2 = FeZero()
-	var x3 = x1
-	var z3 = FeOne()
-	var swap: I64 = 0
-
-	var t: I64 = 254
-	for t >= 0 {
-		let kt = (k[t / 8] >> (t % 8) as U8 & 1 as U8) as I64
-		swap = swap ^ kt
-		let px = FeCSwap(x2, x3, swap)
-		x2 = px.a
-		x3 = px.b
-		let pz = FeCSwap(z2, z3, swap)
-		z2 = pz.a
-		z3 = pz.b
-		swap = kt
-
-		let a = FeAdd(x2, z2)
-		let aa = FeSq(a)
-		let b = FeSub(x2, z2)
-		let bb = FeSq(b)
-		let e = FeSub(aa, bb)
-		let c = FeAdd(x3, z3)
-		let d = FeSub(x3, z3)
-		let da = FeMul(d, a)
-		let cb = FeMul(c, b)
-		x3 = FeSq(FeAdd(da, cb))
-		z3 = FeMul(x1, FeSq(FeSub(da, cb)))
-		x2 = FeMul(aa, bb)
-		z2 = FeMul(e, FeAdd(aa, FeMulA24(e)))
-
-		t -= 1
-	}
-
-	let pxEnd = FeCSwap(x2, x3, swap)
-	x2 = pxEnd.a
-	let pzEnd = FeCSwap(z2, z3, swap)
-	z2 = pzEnd.a
-
-	unsafe {
-		mem.Zero(k.AsPtr(), 32)
-	}
-	let out = FeMul(x2, FeInvert(z2))
-	FeToBytes(out)
+	out
 }
 
-/// Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using a constant-time Montgomery ladder.
+/// Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using `std.crypto.X25519`.
 ///
 /// For key agreement, prefer `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) to reject low-order points.
 pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
 	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
 	if uCoord.Len() != 32 { return .Err("x25519: u-coordinate must be 32 bytes") }
-	let raw = X25519Core(scalar.AsSlice(), uCoord.AsSlice())
-	.Ok(BytesFromSlice(raw.AsSlice()))
+	var sArr = CopyToArray32(scalar.AsSlice())
+	let uArr = CopyToArray32(uCoord.AsSlice())
+	let res = scrypto.X25519(sArr, uArr)
+	scrypto.Zeroize(sArr.AsSlice())
+	match res {
+		.Ok(raw) => .Ok(BytesFromSlice(raw.AsSlice()))
+		.Err(e) => {
+			match e.kind {
+				.InvalidPublicKey => .Ok(ZeroBytes(32))
+				_ => .Err(e.message)
+			}
+		}
+	}
 }
 
 /// Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`).
 pub fun X25519Base(scalar: List[U8]) -> List[U8] ! String {
 	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
-	var base: Array[U8, 32] = Array.Zero()
-	base[0] = 9 as U8
-	let raw = X25519Core(scalar.AsSlice(), base.AsSlice())
+	var sArr = CopyToArray32(scalar.AsSlice())
+	let raw = scrypto.X25519Basepoint(sArr)
+	scrypto.Zeroize(sArr.AsSlice())
 	.Ok(BytesFromSlice(raw.AsSlice()))
 }
 
 /// Computes an X25519 ECDH shared secret and rejects low-order peer points that produce an all-zero output (RFC 7748 §6.1).
 pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] ! String {
-	let shared = try X25519(scalar, peerPublic)
-	if X25519IsAllZero(shared) {
-		return .Err("x25519: low-order point produced all-zero shared secret")
+	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
+	if peerPublic.Len() != 32 {
+		return .Err("x25519: u-coordinate must be 32 bytes")
 	}
-	.Ok(shared)
+	var sArr = CopyToArray32(scalar.AsSlice())
+	let pArr = CopyToArray32(peerPublic.AsSlice())
+	let res = scrypto.X25519(sArr, pArr)
+	scrypto.Zeroize(sArr.AsSlice())
+	match res {
+		.Ok(raw) => .Ok(BytesFromSlice(raw.AsSlice()))
+		.Err(_) => .Err("x25519: low-order point produced all-zero shared secret")
+	}
 }
 
 /// An X25519 key pair consisting of a 32-byte private key and 32-byte public key.

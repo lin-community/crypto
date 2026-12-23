@@ -7,6 +7,7 @@
 
 import core.bits
 import core.mem
+import std.crypto as scrypto
 
 // FIPS 197 Figure 7 / Figure 14: AES forward and inverse S-box lookup tables in .rodata.
 const AES_SBOX: Slice[U8] = [0x63 as U8, 0x7c as U8, 0x77 as U8, 0x7b as U8, 0xf2 as U8, 0x6b as U8, 0x6f as U8, 0xc5 as U8, 0x30 as U8, 0x01 as U8, 0x67 as U8, 0x2b as U8, 0xfe as U8, 0xd7 as U8, 0xab as U8, 0x76 as U8, 0xca as U8, 0x82 as U8, 0xc9 as U8, 0x7d as U8, 0xfa as U8, 0x59 as U8, 0x47 as U8, 0xf0 as U8, 0xad as U8, 0xd4 as U8, 0xa2 as U8, 0xaf as U8, 0x9c as U8, 0xa4 as U8, 0x72 as U8, 0xc0 as U8, 0xb7 as U8, 0xfd as U8, 0x93 as U8, 0x26 as U8, 0x36 as U8, 0x3f as U8, 0xf7 as U8, 0xcc as U8, 0x34 as U8, 0xa5 as U8, 0xe5 as U8, 0xf1 as U8, 0x71 as U8, 0xd8 as U8, 0x31 as U8, 0x15 as U8, 0x04 as U8, 0xc7 as U8, 0x23 as U8, 0xc3 as U8, 0x18 as U8, 0x96 as U8, 0x05 as U8, 0x9a as U8, 0x07 as U8, 0x12 as U8, 0x80 as U8, 0xe2 as U8, 0xeb as U8, 0x27 as U8, 0xb2 as U8, 0x75 as U8, 0x09 as U8, 0x83 as U8, 0x2c as U8, 0x1a as U8, 0x1b as U8, 0x6e as U8, 0x5a as U8, 0xa0 as U8, 0x52 as U8, 0x3b as U8, 0xd6 as U8, 0xb3 as U8, 0x29 as U8, 0xe3 as U8, 0x2f as U8, 0x84 as U8, 0x53 as U8, 0xd1 as U8, 0x00 as U8, 0xed as U8, 0x20 as U8, 0xfc as U8, 0xb1 as U8, 0x5b as U8, 0x6a as U8, 0xcb as U8, 0xbe as U8, 0x39 as U8, 0x4a as U8, 0x4c as U8, 0x58 as U8, 0xcf as U8, 0xd0 as U8, 0xef as U8, 0xaa as U8, 0xfb as U8, 0x43 as U8, 0x4d as U8, 0x33 as U8, 0x85 as U8, 0x45 as U8, 0xf9 as U8, 0x02 as U8, 0x7f as U8, 0x50 as U8, 0x3c as U8, 0x9f as U8, 0xa8 as U8, 0x51 as U8, 0xa3 as U8, 0x40 as U8, 0x8f as U8, 0x92 as U8, 0x9d as U8, 0x38 as U8, 0xf5 as U8, 0xbc as U8, 0xb6 as U8, 0xda as U8, 0x21 as U8, 0x10 as U8, 0xff as U8, 0xf3 as U8, 0xd2 as U8, 0xcd as U8, 0x0c as U8, 0x13 as U8, 0xec as U8, 0x5f as U8, 0x97 as U8, 0x44 as U8, 0x17 as U8, 0xc4 as U8, 0xa7 as U8, 0x7e as U8, 0x3d as U8, 0x64 as U8, 0x5d as U8, 0x19 as U8, 0x73 as U8, 0x60 as U8, 0x81 as U8, 0x4f as U8, 0xdc as U8, 0x22 as U8, 0x2a as U8, 0x90 as U8, 0x88 as U8, 0x46 as U8, 0xee as U8, 0xb8 as U8, 0x14 as U8, 0xde as U8, 0x5e as U8, 0x0b as U8, 0xdb as U8, 0xe0 as U8, 0x32 as U8, 0x3a as U8, 0x0a as U8, 0x49 as U8, 0x06 as U8, 0x24 as U8, 0x5c as U8, 0xc2 as U8, 0xd3 as U8, 0xac as U8, 0x62 as U8, 0x91 as U8, 0x95 as U8, 0xe4 as U8, 0x79 as U8, 0xe7 as U8, 0xc8 as U8, 0x37 as U8, 0x6d as U8, 0x8d as U8, 0xd5 as U8, 0x4e as U8, 0xa9 as U8, 0x6c as U8, 0x56 as U8, 0xf4 as U8, 0xea as U8, 0x65 as U8, 0x7a as U8, 0xae as U8, 0x08 as U8, 0xba as U8, 0x78 as U8, 0x25 as U8, 0x2e as U8, 0x1c as U8, 0xa6 as U8, 0xb4 as U8, 0xc6 as U8, 0xe8 as U8, 0xdd as U8, 0x74 as U8, 0x1f as U8, 0x4b as U8, 0xbd as U8, 0x8b as U8, 0x8a as U8, 0x70 as U8, 0x3e as U8, 0xb5 as U8, 0x66 as U8, 0x48 as U8, 0x03 as U8, 0xf6 as U8, 0x0e as U8, 0x61 as U8, 0x35 as U8, 0x57 as U8, 0xb9 as U8, 0x86 as U8, 0xc1 as U8, 0x1d as U8, 0x9e as U8, 0xe1 as U8, 0xf8 as U8, 0x98 as U8, 0x11 as U8, 0x69 as U8, 0xd9 as U8, 0x8e as U8, 0x94 as U8, 0x9b as U8, 0x1e as U8, 0x87 as U8, 0xe9 as U8, 0xce as U8, 0x55 as U8, 0x28 as U8, 0xdf as U8, 0x8c as U8, 0xa1 as U8, 0x89 as U8, 0x0d as U8, 0xbf as U8, 0xe6 as U8, 0x42 as U8, 0x68 as U8, 0x41 as U8, 0x99 as U8, 0x2d as U8, 0x0f as U8, 0xb0 as U8, 0x54 as U8, 0xbb as U8, 0x16 as U8]
@@ -746,6 +747,14 @@ pub struct AesGcmCipher {
 	cipher: AesCipher
 	h: Gf128
 	table: GfTable
+	stdGcm: ?scrypto.AesGcm
+}
+
+fun MapStdAesGcmError(err: scrypto.CryptoError) -> String {
+	match err.kind {
+		.AuthenticationFailed => "aes-gcm: authentication tag verification failed"
+		_ => err.message
+	}
 }
 
 def AesGcmCipher {
@@ -755,13 +764,42 @@ def AesGcmCipher {
 		var zeroBlock: Array[U8, 16] = Array.Zero()
 		let hState = AesEncryptStateWith(cipher.rk.AsSlice(), cipher.rounds, zeroBlock.AsSlice(), 0)
 		let h = Gf128FromState(hState)
-		.Ok(AesGcmCipher{ cipher: cipher; h: h; table: GfTableFromH(h) })
+		let stdGcm: ?scrypto.AesGcm = if cipher.keySize == 16 {
+			match scrypto.AesGcm.New128(key.AsSlice()) {
+				.Ok(g) => .Some(g)
+				.Err(_) => .None
+			}
+		} else if cipher.keySize == 32 {
+			match scrypto.AesGcm.New256(key.AsSlice()) {
+				.Ok(g) => .Some(g)
+				.Err(_) => .None
+			}
+		} else {
+			.None
+		}
+		.Ok(AesGcmCipher{
+			cipher: cipher
+			h: h
+			table: GfTableFromH(h)
+			stdGcm: stdGcm
+		})
 	}
 
 	fun SealSlices(self, nonce: Slice[U8], plaintext: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
 		if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
 		let ptLen = plaintext.Len()
 		try CheckAesGcmLengths(ptLen, aad.Len())
+		if nonce.Len() == AES_GCM_NONCE_SIZE {
+			match self.stdGcm {
+				.Some(g) => {
+					return match g.Seal(nonce, plaintext, aad) {
+						.Ok(out) => .Ok(out)
+						.Err(e) => .Err(MapStdAesGcmError(e))
+					}
+				}
+				.None => {}
+			}
+		}
 		let j0 = GcmJ0Array(self.h, nonce)
 		let total = ptLen + AES_GCM_TAG_SIZE
 		let out = List[U8].WithCapacity(total)
@@ -793,6 +831,17 @@ def AesGcmCipher {
 		}
 		let ctLen = total - AES_GCM_TAG_SIZE
 		try CheckAesGcmLengths(ctLen, aad.Len())
+		if nonce.Len() == AES_GCM_NONCE_SIZE {
+			match self.stdGcm {
+				.Some(g) => {
+					return match g.Open(nonce, ciphertextWithTag, aad) {
+						.Ok(out) => .Ok(out)
+						.Err(e) => .Err(MapStdAesGcmError(e))
+					}
+				}
+				.None => {}
+			}
+		}
 		let ct = ciphertextWithTag[0..ctLen]
 		let tag = ciphertextWithTag[ctLen..total]
 		let j0 = GcmJ0Array(self.h, nonce)
@@ -836,6 +885,18 @@ def AesGcmCipher {
 pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
 	if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
 	try CheckAesGcmLengths(plaintext.Len(), aad.Len())
+	if nonce.Len() == AES_GCM_NONCE_SIZE && (key.Len() == 16 || key.Len() == 32) {
+		var g = match scrypto.AesGcm.New(key.AsSlice()) {
+			.Ok(c) => c
+			.Err(_) => return .Err("aes: key must be 16, 24, or 32 bytes")
+		}
+		let res = g.Seal(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
+		g.Zeroize()
+		return match res {
+			.Ok(out) => .Ok(out)
+			.Err(e) => .Err(MapStdAesGcmError(e))
+		}
+	}
 	let ctx = try AesGcmCipher.New(key)
 	ctx.SealSlices(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 }
@@ -847,6 +908,18 @@ pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 		return .Err("aes-gcm: ciphertext shorter than 16-byte authentication tag")
 	}
 	try CheckAesGcmLengths(ciphertextWithTag.Len() - AES_GCM_TAG_SIZE, aad.Len())
+	if nonce.Len() == AES_GCM_NONCE_SIZE && (key.Len() == 16 || key.Len() == 32) {
+		var g = match scrypto.AesGcm.New(key.AsSlice()) {
+			.Ok(c) => c
+			.Err(_) => return .Err("aes: key must be 16, 24, or 32 bytes")
+		}
+		let res = g.Open(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
+		g.Zeroize()
+		return match res {
+			.Ok(out) => .Ok(out)
+			.Err(e) => .Err(MapStdAesGcmError(e))
+		}
+	}
 	let ctx = try AesGcmCipher.New(key)
 	ctx.OpenSlices(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 }
@@ -861,6 +934,18 @@ pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad
 	let nonce = raw[0..AES_GCM_NONCE_SIZE]
 	let ctWithTag = raw[AES_GCM_NONCE_SIZE..total]
 	try CheckAesGcmLengths(ctWithTag.Len() - AES_GCM_TAG_SIZE, aad.Len())
+	if key.Len() == 16 || key.Len() == 32 {
+		var g = match scrypto.AesGcm.New(key.AsSlice()) {
+			.Ok(c) => c
+			.Err(_) => return .Err("aes: key must be 16, 24, or 32 bytes")
+		}
+		let res = g.Open(nonce, ctWithTag, aad.AsSlice())
+		g.Zeroize()
+		return match res {
+			.Ok(out) => .Ok(out)
+			.Err(e) => .Err(MapStdAesGcmError(e))
+		}
+	}
 	let ctx = try AesGcmCipher.New(key)
 	ctx.OpenSlices(nonce, ctWithTag, aad.AsSlice())
 }
