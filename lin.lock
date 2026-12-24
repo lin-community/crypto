@@ -4,7 +4,7 @@ version = 1
 [[package]]
 name = "hmac"
 git = "https://github.com/lin-community/hmac.git"
-requested = "version:^0.1.4"
+requested = "version:>=0.1.4"
 rev = "a1c6cbeb618120f64e3ab08c8d06fd84ba8ab402"
 pkg = "lin-community/hmac"
 version = "0.1.4"

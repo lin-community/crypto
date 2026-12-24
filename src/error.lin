@@ -1,0 +1,71 @@
+//! Structured error types and `*Checked` wrappers for `crypto`.
+
+pub enum CryptoErrorKind {
+	InvalidKeyLength
+	InvalidNonceLength
+	InvalidInput
+	AuthFailed
+	InvalidFormat
+}
+
+def CryptoErrorKind: ToString {
+	pub fun ToString(self) -> String {
+		match self {
+			.InvalidKeyLength => "invalid_key_length"
+			.InvalidNonceLength => "invalid_nonce_length"
+			.InvalidInput => "invalid_input"
+			.AuthFailed => "auth_failed"
+			.InvalidFormat => "invalid_format"
+		}
+	}
+}
+
+pub struct CryptoError {
+	pub kind: CryptoErrorKind
+	pub message: String
+}
+
+def CryptoError {
+	pub fun New(kind: CryptoErrorKind, message: String) -> CryptoError {
+		CryptoError{ kind: kind; message: message }
+	}
+}
+
+def CryptoError: ToString {
+	pub fun ToString(self) -> String {
+		self.kind.ToString() + ": " + self.message
+	}
+}
+
+/// Seals plaintext under AES-GCM returning a structured `CryptoError` on invalid parameters.
+pub fun AesGcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+	let klen = key.Len()
+	if klen != 16 && klen != 24 && klen != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "aes-gcm: key must be 16, 24, or 32 bytes"))
+	}
+	if nonce.Len() == 0 {
+		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
+	}
+	match AesGcmSeal(key, nonce, plaintext, aad) {
+		.Ok(ct) => .Ok(ct)
+		.Err(msg) => .Err(CryptoError.New(.InvalidInput, msg))
+	}
+}
+
+/// Opens AES-GCM ciphertext returning a structured `CryptoError` (distinguishing auth failures).
+pub fun AesGcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+	let klen = key.Len()
+	if klen != 16 && klen != 24 && klen != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "aes-gcm: key must be 16, 24, or 32 bytes"))
+	}
+	if nonce.Len() == 0 {
+		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
+	}
+	if ciphertextWithTag.Len() < 16 {
+		return .Err(CryptoError.New(.InvalidFormat, "aes-gcm: ciphertext shorter than 16-byte tag"))
+	}
+	match AesGcmOpen(key, nonce, ciphertextWithTag, aad) {
+		.Ok(pt) => .Ok(pt)
+		.Err(msg) => .Err(CryptoError.New(.AuthFailed, msg))
+	}
+}

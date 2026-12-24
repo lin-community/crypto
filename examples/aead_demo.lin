@@ -1,0 +1,23 @@
+import crypto
+
+pub fun Main() -> I64 {
+	let key = crypto.StringToBytes("0123456789abcdef")
+	let nonce = crypto.StringToBytes("0123456789ab")
+	let pt = crypto.StringToBytes("hello crypto")
+	let ct = match crypto.AesGcmSealChecked(key, nonce, pt, []) {
+		.Ok(v) => v
+		.Err(e) => {
+			Println("seal error: " + e.ToString())
+			return 1
+		}
+	}
+	let opened = match crypto.AesGcmOpenChecked(key, nonce, ct, []) {
+		.Ok(v) => v
+		.Err(e) => {
+			Println("open error: " + e.ToString())
+			return 1
+		}
+	}
+	Println("roundtrip=" + crypto.BytesToString(opened))
+	0
+}
