@@ -8,7 +8,32 @@ pub enum CryptoErrorKind {
 	InvalidFormat
 }
 
-def CryptoErrorKind: ToString {
+def CryptoErrorKind: Eq, ToString {
+	pub fun Eq(self, other: CryptoErrorKind) -> Bool {
+		match self {
+			.InvalidKeyLength => match other {
+				.InvalidKeyLength => true
+				_ => false
+			}
+			.InvalidNonceLength => match other {
+				.InvalidNonceLength => true
+				_ => false
+			}
+			.InvalidInput => match other {
+				.InvalidInput => true
+				_ => false
+			}
+			.AuthFailed => match other {
+				.AuthFailed => true
+				_ => false
+			}
+			.InvalidFormat => match other {
+				.InvalidFormat => true
+				_ => false
+			}
+		}
+	}
+
 	pub fun ToString(self) -> String {
 		match self {
 			.InvalidKeyLength => "invalid_key_length"
@@ -26,12 +51,17 @@ pub struct CryptoError {
 }
 
 def CryptoError {
+	@NoGC
 	pub fun New(kind: CryptoErrorKind, message: String) -> CryptoError {
 		CryptoError{ kind: kind; message: message }
 	}
 }
 
-def CryptoError: ToString {
+def CryptoError: Eq, ToString {
+	pub fun Eq(self, other: CryptoError) -> Bool {
+		self.kind == other.kind && self.message == other.message
+	}
+
 	pub fun ToString(self) -> String {
 		self.kind.ToString() + ": " + self.message
 	}
@@ -39,33 +69,10 @@ def CryptoError: ToString {
 
 /// Seals plaintext under AES-GCM returning a structured `CryptoError` on invalid parameters.
 pub fun AesGcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
-	let klen = key.Len()
-	if klen != 16 && klen != 24 && klen != 32 {
-		return .Err(CryptoError.New(.InvalidKeyLength, "aes-gcm: key must be 16, 24, or 32 bytes"))
-	}
-	if nonce.Len() == 0 {
-		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
-	}
-	match AesGcmSeal(key, nonce, plaintext, aad) {
-		.Ok(ct) => .Ok(ct)
-		.Err(msg) => .Err(CryptoError.New(.InvalidInput, msg))
-	}
+	AesGcmSeal(key, nonce, plaintext, aad)
 }
 
 /// Opens AES-GCM ciphertext returning a structured `CryptoError` (distinguishing auth failures).
 pub fun AesGcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
-	let klen = key.Len()
-	if klen != 16 && klen != 24 && klen != 32 {
-		return .Err(CryptoError.New(.InvalidKeyLength, "aes-gcm: key must be 16, 24, or 32 bytes"))
-	}
-	if nonce.Len() == 0 {
-		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
-	}
-	if ciphertextWithTag.Len() < 16 {
-		return .Err(CryptoError.New(.InvalidFormat, "aes-gcm: ciphertext shorter than 16-byte tag"))
-	}
-	match AesGcmOpen(key, nonce, ciphertextWithTag, aad) {
-		.Ok(pt) => .Ok(pt)
-		.Err(msg) => .Err(CryptoError.New(.AuthFailed, msg))
-	}
+	AesGcmOpen(key, nonce, ciphertextWithTag, aad)
 }

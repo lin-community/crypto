@@ -13,6 +13,7 @@ pub struct Gf128 {
 
 fun Gf128FromSlice(buf: Slice[U8], off: I64) -> Gf128 {
 	fixed (buf) {
+		// SAFETY: `fixed` pins `buf`; caller guarantees `off >= 0` and `off + 16 <= buf.Len()`.
 		unsafe {
 			let p = buf.AsPtr() + off
 			let hi = p[0] as U64 << 56 | p[1] as U64 << 48 | p[2] as U64 << 40 | p[3] as U64 << 32 | p[4] as U64 << 24 | p[5] as U64 << 16 | p[6] as U64 << 8 | p[7] as U64
@@ -267,6 +268,7 @@ fun GcmGctrInto(rk: Slice[U32], rounds: I64, icb: Array[U8, 16], data: Slice[U8]
 	var ctr = icb
 	var off: I64 = 0
 	fixed (out, data) {
+		// SAFETY: `fixed` pins `out` and `data`; caller guarantees `out` has length >= `outOff + n`, so `op[outOff + off + i]` is in bounds.
 		unsafe {
 			let op = out.AsPtr()
 			for off < n {
@@ -284,40 +286,43 @@ fun GcmGctrInto(rk: Slice[U32], rounds: I64, icb: Array[U8, 16], data: Slice[U8]
 	}
 }
 
-fun CheckAesGcmLengths(ptLen: I64, aadLen: I64) -> Unit ! String {
+fun CheckAesGcmLengths(ptLen: I64, aadLen: I64) -> Unit ! CryptoError {
 	if ptLen < 0 || ptLen > AES_GCM_MAX_PLAINTEXT_LEN {
-		return .Err("aes-gcm: plaintext exceeds NIST SP 800-38D 2^32 - 2 block limit")
+		return .Err(CryptoError.New(.InvalidInput, "aes-gcm: plaintext exceeds NIST SP 800-38D 2^32 - 2 block limit"))
 	}
 	if aadLen < 0 || aadLen > AES_GCM_MAX_AAD_LEN {
-		return .Err("aes-gcm: aad exceeds NIST SP 800-38D length limit")
+		return .Err(CryptoError.New(.InvalidInput, "aes-gcm: aad exceeds NIST SP 800-38D length limit"))
 	}
 	.Ok(.())
 }
 
-/// Reusable AES-128/192/256-GCM AEAD context caching pre-expanded round keys and a 4-bit GHASH table.
-/// Suitable for stateful protocols such as the TLS 1.3 record layer, where the caller supplies the
-/// per-record nonce (e.g. `iv XOR seq`) and reuses the same key context across records.
+/// Reusable AES-128/192/256-GCM AEAD context caching pre-expanded round keys, a 4-bit GHASH table,
+/// and hardware-accelerated `FastAesGcm` state when available.
 pub struct AesGcmCipher {
 	cipher: AesCipher
 	h: Gf128
 	table: GfTable
+	fastGcm: ?FastAesGcm
 	stdGcm: ?scrypto.AesGcm
 }
 
-fun MapStdAesGcmError(err: scrypto.CryptoError) -> String {
+fun MapStdAesGcmError(err: scrypto.CryptoError) -> CryptoError {
 	match err.kind {
-		.AuthenticationFailed => "aes-gcm: authentication tag verification failed"
-		_ => err.message
+		.AuthenticationFailed => CryptoError.New(.AuthFailed, "aes-gcm: authentication tag verification failed")
+		.InvalidKeyLength => CryptoError.New(.InvalidKeyLength, err.message)
+		.InvalidNonceLength => CryptoError.New(.InvalidNonceLength, err.message)
+		_ => CryptoError.New(.InvalidInput, err.message)
 	}
 }
 
 def AesGcmCipher {
 	/// Initializes an AES-128-GCM (16-byte key), AES-192-GCM (24-byte key), or AES-256-GCM (32-byte key) context.
-	pub fun New(key: List[U8]) -> AesGcmCipher ! String {
+	pub fun New(key: List[U8]) -> AesGcmCipher ! CryptoError {
 		let cipher = try AesCipher.New(key)
 		var zeroBlock: Array[U8, 16] = Array.Zero()
 		let hState = AesEncryptStateWith(cipher.rk.AsSlice(), cipher.rounds, zeroBlock.AsSlice(), 0)
 		let h = Gf128FromState(hState)
+		let fastGcm: ?FastAesGcm = if cipher.keySize == 16 || cipher.keySize == 32 { FastAesGcm.New(key.AsSlice()) } else { .None }
 		let stdGcm: ?scrypto.AesGcm = if cipher.keySize == 16 {
 			match scrypto.AesGcm.New128(key.AsSlice()) {
 				.Ok(g) => .Some(g)
@@ -335,15 +340,28 @@ def AesGcmCipher {
 			cipher: cipher
 			h: h
 			table: GfTableFromH(h)
+			fastGcm: fastGcm
 			stdGcm: stdGcm
 		})
 	}
 
-	fun SealSlices(self, nonce: Slice[U8], plaintext: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
-		if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
+	fun SealSlices(self, nonce: Slice[U8], plaintext: Slice[U8], aad: Slice[U8]) -> List[U8] ! CryptoError {
+		if nonce.Len() == 0 {
+			return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
+		}
 		let ptLen = plaintext.Len()
 		try CheckAesGcmLengths(ptLen, aad.Len())
 		if nonce.Len() == AES_GCM_NONCE_SIZE {
+			if let .Some(fg) = self.fastGcm {
+				let empty: List[U8] = []
+				let out = List[U8].WithCapacity(ptLen + AES_GCM_TAG_SIZE)
+				// SAFETY: `WithCapacity` allocated `ptLen + 16` bytes and `SealPartsInto` writes every byte before return.
+				unsafe {
+					out.SetLen(ptLen + AES_GCM_TAG_SIZE)
+				}
+				fg.SealPartsInto(nonce, plaintext, empty.AsSlice(), aad, out, 0)
+				return .Ok(out)
+			}
 			match self.stdGcm {
 				.Some(g) => {
 					return match g.Seal(nonce, plaintext, aad) {
@@ -378,15 +396,30 @@ def AesGcmCipher {
 		.Ok(out)
 	}
 
-	fun OpenSlices(self, nonce: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8]) -> List[U8] ! String {
-		if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
+	fun OpenSlices(self, nonce: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8]) -> List[U8] ! CryptoError {
+		if nonce.Len() == 0 {
+			return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
+		}
 		let total = ciphertextWithTag.Len()
 		if total < AES_GCM_TAG_SIZE {
-			return .Err("aes-gcm: ciphertext shorter than 16-byte authentication tag")
+			return .Err(CryptoError.New(.InvalidFormat, "aes-gcm: ciphertext shorter than 16-byte authentication tag"))
 		}
 		let ctLen = total - AES_GCM_TAG_SIZE
 		try CheckAesGcmLengths(ctLen, aad.Len())
 		if nonce.Len() == AES_GCM_NONCE_SIZE {
+			if let .Some(fg) = self.fastGcm {
+				let out = List[U8].WithCapacity(ctLen)
+				if ctLen > 0 {
+					// SAFETY: `WithCapacity` allocated `ctLen` bytes and `OpenInto` writes every byte when returning `true`.
+					unsafe {
+						out.SetLen(ctLen)
+					}
+				}
+				if !fg.OpenInto(nonce, ciphertextWithTag, aad, out) {
+					return .Err(CryptoError.New(.AuthFailed, "aes-gcm: authentication tag verification failed"))
+				}
+				return .Ok(out)
+			}
 			match self.stdGcm {
 				.Some(g) => {
 					return match g.Open(nonce, ciphertextWithTag, aad) {
@@ -411,7 +444,7 @@ def AesGcmCipher {
 			i += 1
 		}
 		if !ConstantTimeEqualSlice(tag, expected.AsSlice()) {
-			return .Err("aes-gcm: authentication tag verification failed")
+			return .Err(CryptoError.New(.AuthFailed, "aes-gcm: authentication tag verification failed"))
 		}
 		let out = List[U8].WithCapacity(ctLen)
 		if ctLen > 0 {
@@ -427,25 +460,41 @@ def AesGcmCipher {
 	}
 
 	/// Encrypts and authenticates `plaintext`, returning `ciphertext || tag` (16-byte tag).
-	pub fun Seal(self, nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
+	pub fun Seal(self, nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
 		self.SealSlices(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 	}
 
 	/// Verifies the 16-byte authentication tag in constant time and decrypts `ciphertextWithTag`.
-	pub fun Open(self, nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
+	pub fun Open(self, nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
 		self.OpenSlices(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 	}
 }
 
 /// Encrypts and authenticates `plaintext` under AES-128/192/256-GCM (NIST SP 800-38D).
-/// Supports arbitrary non-empty nonce lengths (with the 12-byte fast path) and returns `ciphertext || tag` (16-byte tag).
-pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
+/// Supports arbitrary non-empty nonce lengths (with hardware `FastAesGcm` 12-byte fast path) and returns `ciphertext || tag` (16-byte tag).
+pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+	if nonce.Len() == 0 {
+		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
+	}
 	try CheckAesGcmLengths(plaintext.Len(), aad.Len())
 	if nonce.Len() == AES_GCM_NONCE_SIZE && (key.Len() == 16 || key.Len() == 32) {
+		if let .Some(fgVal) = FastAesGcm.New(key.AsSlice()) {
+			var fg = fgVal
+			let ptSlice = plaintext.AsSlice()
+			let empty: List[U8] = []
+			let total = ptSlice.Len() + AES_GCM_TAG_SIZE
+			let out = List[U8].WithCapacity(total)
+			// SAFETY: `WithCapacity` allocated `total` bytes and `SealPartsInto` writes every byte before return.
+			unsafe {
+				out.SetLen(total)
+			}
+			fg.SealPartsInto(nonce.AsSlice(), ptSlice, empty.AsSlice(), aad.AsSlice(), out, 0)
+			fg.Zeroize()
+			return .Ok(out)
+		}
 		var g = match scrypto.AesGcm.New(key.AsSlice()) {
 			.Ok(c) => c
-			.Err(_) => return .Err("aes: key must be 16, 24, or 32 bytes")
+			.Err(_) => return .Err(CryptoError.New(.InvalidKeyLength, "aes: key must be 16, 24, or 32 bytes"))
 		}
 		let res = g.Seal(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 		g.Zeroize()
@@ -459,16 +508,35 @@ pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 }
 
 /// Verifies the 16-byte authentication tag in constant time and decrypts AES-GCM `ciphertextWithTag`.
-pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
-	if nonce.Len() == 0 { return .Err("aes-gcm: nonce must not be empty") }
-	if ciphertextWithTag.Len() < AES_GCM_TAG_SIZE {
-		return .Err("aes-gcm: ciphertext shorter than 16-byte authentication tag")
+pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+	if nonce.Len() == 0 {
+		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
 	}
-	try CheckAesGcmLengths(ciphertextWithTag.Len() - AES_GCM_TAG_SIZE, aad.Len())
+	if ciphertextWithTag.Len() < AES_GCM_TAG_SIZE {
+		return .Err(CryptoError.New(.InvalidFormat, "aes-gcm: ciphertext shorter than 16-byte authentication tag"))
+	}
+	let ctLen = ciphertextWithTag.Len() - AES_GCM_TAG_SIZE
+	try CheckAesGcmLengths(ctLen, aad.Len())
 	if nonce.Len() == AES_GCM_NONCE_SIZE && (key.Len() == 16 || key.Len() == 32) {
+		if let .Some(fgVal) = FastAesGcm.New(key.AsSlice()) {
+			var fg = fgVal
+			let out = List[U8].WithCapacity(ctLen)
+			if ctLen > 0 {
+				// SAFETY: `WithCapacity` allocated `ctLen` bytes and `OpenInto` writes every byte when returning `true`.
+				unsafe {
+					out.SetLen(ctLen)
+				}
+			}
+			let ok = fg.OpenInto(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice(), out)
+			fg.Zeroize()
+			if !ok {
+				return .Err(CryptoError.New(.AuthFailed, "aes-gcm: authentication tag verification failed"))
+			}
+			return .Ok(out)
+		}
 		var g = match scrypto.AesGcm.New(key.AsSlice()) {
 			.Ok(c) => c
-			.Err(_) => return .Err("aes: key must be 16, 24, or 32 bytes")
+			.Err(_) => return .Err(CryptoError.New(.InvalidKeyLength, "aes: key must be 16, 24, or 32 bytes"))
 		}
 		let res = g.Open(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 		g.Zeroize()
@@ -482,19 +550,36 @@ pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 }
 
 /// Decrypts an AES-GCM payload produced by `AesGcmSealRandom` (`nonce(12) || ciphertext || tag(16)`).
-pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! String {
+pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
 	let total = nonceAndCiphertextWithTag.Len()
 	if total < AES_GCM_NONCE_SIZE + AES_GCM_TAG_SIZE {
-		return .Err("aes-gcm: sealed random payload shorter than 12-byte nonce + 16-byte tag")
+		return .Err(CryptoError.New(.InvalidFormat, "aes-gcm: sealed random payload shorter than 12-byte nonce + 16-byte tag"))
 	}
 	let raw = nonceAndCiphertextWithTag.AsSlice()
 	let nonce = raw[0..AES_GCM_NONCE_SIZE]
 	let ctWithTag = raw[AES_GCM_NONCE_SIZE..total]
-	try CheckAesGcmLengths(ctWithTag.Len() - AES_GCM_TAG_SIZE, aad.Len())
+	let ctLen = ctWithTag.Len() - AES_GCM_TAG_SIZE
+	try CheckAesGcmLengths(ctLen, aad.Len())
 	if key.Len() == 16 || key.Len() == 32 {
+		if let .Some(fgVal) = FastAesGcm.New(key.AsSlice()) {
+			var fg = fgVal
+			let out = List[U8].WithCapacity(ctLen)
+			if ctLen > 0 {
+				// SAFETY: `WithCapacity` allocated `ctLen` bytes and `OpenInto` writes every byte when returning `true`.
+				unsafe {
+					out.SetLen(ctLen)
+				}
+			}
+			let ok = fg.OpenInto(nonce, ctWithTag, aad.AsSlice(), out)
+			fg.Zeroize()
+			if !ok {
+				return .Err(CryptoError.New(.AuthFailed, "aes-gcm: authentication tag verification failed"))
+			}
+			return .Ok(out)
+		}
 		var g = match scrypto.AesGcm.New(key.AsSlice()) {
 			.Ok(c) => c
-			.Err(_) => return .Err("aes: key must be 16, 24, or 32 bytes")
+			.Err(_) => return .Err(CryptoError.New(.InvalidKeyLength, "aes: key must be 16, 24, or 32 bytes"))
 		}
 		let res = g.Open(nonce, ctWithTag, aad.AsSlice())
 		g.Zeroize()

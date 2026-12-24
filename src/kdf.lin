@@ -68,6 +68,7 @@ fun HkdfExpandSha512Into(prk: Slice[U8], info: Slice[U8], length: I64, is384: Bo
 	var counter: I64 = 1
 	var written: I64 = 0
 	fixed (out, prk, info) {
+		// SAFETY: `fixed` pins `out`, `prk`, and `info`; caller guarantees `out.Len() >= length`, and loop checks `written < length`.
 		unsafe {
 			let op = out.AsPtr()
 			for counter <= n {
@@ -88,21 +89,23 @@ fun HkdfExpandSha512Into(prk: Slice[U8], info: Slice[U8], length: I64, is384: Bo
 }
 
 /// RFC 5869 HKDF-Expand using HMAC-SHA256 (`prk.Len() >= 32`, `0 <= length <= 255 * 32`).
-pub fun HkdfSha256Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
-	if prk.Len() < 32 { return .Err("hkdf-sha256: prk must be at least 32 bytes") }
+pub fun HkdfSha256Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! CryptoError {
+	if prk.Len() < 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "hkdf-sha256: prk must be at least 32 bytes"))
+	}
 	if length < 0 || length > 255 * 32 {
-		return .Err("hkdf-sha256: invalid output length")
+		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha256: invalid output length"))
 	}
 	match scrypto.HkdfExpandSha256(prk.AsSlice(), info.AsSlice(), length) {
 		.Ok(out) => .Ok(out)
-		.Err(_) => .Err("hkdf-sha256: invalid output length")
+		.Err(_) => .Err(CryptoError.New(.InvalidInput, "hkdf-sha256: invalid output length"))
 	}
 }
 
 /// RFC 5869 one-shot HKDF-SHA256 (Extract then Expand, delegated to `std.crypto`).
-pub fun HkdfSha256(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+pub fun HkdfSha256(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! CryptoError {
 	if length < 0 || length > 255 * 32 {
-		return .Err("hkdf-sha256: invalid output length")
+		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha256: invalid output length"))
 	}
 	if length == 0 { return .Ok([]) }
 	var prk = scrypto.HkdfExtractSha256(salt.AsSlice(), ikm.AsSlice())
@@ -110,26 +113,28 @@ pub fun HkdfSha256(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 	scrypto.Zeroize(prk.AsSlice())
 	match res {
 		.Ok(out) => .Ok(out)
-		.Err(_) => .Err("hkdf-sha256: invalid output length")
+		.Err(_) => .Err(CryptoError.New(.InvalidInput, "hkdf-sha256: invalid output length"))
 	}
 }
 
 /// RFC 5869 HKDF-Expand using HMAC-SHA384 (`prk.Len() >= 48`, `0 <= length <= 255 * 48`).
-pub fun HkdfSha384Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
-	if prk.Len() < 48 { return .Err("hkdf-sha384: prk must be at least 48 bytes") }
+pub fun HkdfSha384Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! CryptoError {
+	if prk.Len() < 48 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "hkdf-sha384: prk must be at least 48 bytes"))
+	}
 	if length < 0 || length > 255 * 48 {
-		return .Err("hkdf-sha384: invalid output length")
+		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha384: invalid output length"))
 	}
 	match scrypto.HkdfExpandSha384(prk.AsSlice(), info.AsSlice(), length) {
 		.Ok(out) => .Ok(out)
-		.Err(_) => .Err("hkdf-sha384: invalid output length")
+		.Err(_) => .Err(CryptoError.New(.InvalidInput, "hkdf-sha384: invalid output length"))
 	}
 }
 
 /// RFC 5869 one-shot HKDF-SHA384 (Extract then Expand, delegated to `std.crypto`).
-pub fun HkdfSha384(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+pub fun HkdfSha384(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! CryptoError {
 	if length < 0 || length > 255 * 48 {
-		return .Err("hkdf-sha384: invalid output length")
+		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha384: invalid output length"))
 	}
 	if length == 0 { return .Ok([]) }
 	var prk = scrypto.HkdfExtractSha384(salt.AsSlice(), ikm.AsSlice())
@@ -137,15 +142,17 @@ pub fun HkdfSha384(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 	scrypto.Zeroize(prk.AsSlice())
 	match res {
 		.Ok(out) => .Ok(out)
-		.Err(_) => .Err("hkdf-sha384: invalid output length")
+		.Err(_) => .Err(CryptoError.New(.InvalidInput, "hkdf-sha384: invalid output length"))
 	}
 }
 
 /// RFC 5869 HKDF-Expand using HMAC-SHA512 (`prk.Len() >= 64`, `0 <= length <= 255 * 64`).
-pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
-	if prk.Len() < 64 { return .Err("hkdf-sha512: prk must be at least 64 bytes") }
+pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8] ! CryptoError {
+	if prk.Len() < 64 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "hkdf-sha512: prk must be at least 64 bytes"))
+	}
 	if length < 0 || length > 255 * 64 {
-		return .Err("hkdf-sha512: invalid output length")
+		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha512: invalid output length"))
 	}
 	if length == 0 { return .Ok([]) }
 	let out = List[U8].WithCapacity(length)
@@ -158,9 +165,9 @@ pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8]
 }
 
 /// RFC 5869 one-shot HKDF-SHA512 (Extract then Expand).
-pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! String {
+pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! CryptoError {
 	if length < 0 || length > 255 * 64 {
-		return .Err("hkdf-sha512: invalid output length")
+		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha512: invalid output length"))
 	}
 	if length == 0 { return .Ok([]) }
 	let prk = HkdfExtractSha512Arr(salt.AsSlice(), ikm.AsSlice(), false)
@@ -183,6 +190,7 @@ fun Pbkdf2Sha256Into(password: Slice[U8], salt: Slice[U8], iterations: I64, keyL
 	var blk: I64 = 1
 	var outOff: I64 = 0
 	fixed (out, password, salt) {
+		// SAFETY: `fixed` pins `out`, `password`, and `salt`; caller guarantees `out.Len() >= keyLen`, and loop checks `outOff < keyLen`.
 		unsafe {
 			let op = out.AsPtr()
 			for blk <= blocks {
@@ -221,11 +229,15 @@ fun Pbkdf2Sha256Into(password: Slice[U8], salt: Slice[U8], iterations: I64, keyL
 }
 
 /// RFC 8018 PBKDF2-HMAC-SHA256 key derivation (`iterations >= 1`, `0 <= keyLen <= (2^32 - 1) * 32`).
-pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, keyLen: I64) -> List[U8] ! String {
-	if iterations <= 0 { return .Err("pbkdf2: iterations must be >= 1") }
-	if keyLen < 0 { return .Err("pbkdf2: keyLen must be >= 0") }
+pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, keyLen: I64) -> List[U8] ! CryptoError {
+	if iterations <= 0 {
+		return .Err(CryptoError.New(.InvalidInput, "pbkdf2: iterations must be >= 1"))
+	}
+	if keyLen < 0 {
+		return .Err(CryptoError.New(.InvalidInput, "pbkdf2: keyLen must be >= 0"))
+	}
 	if keyLen > PBKDF2_SHA256_MAX_KEY_LEN {
-		return .Err("pbkdf2: keyLen exceeds RFC 8018 limit (2^32 - 1) * 32")
+		return .Err(CryptoError.New(.InvalidInput, "pbkdf2: keyLen exceeds RFC 8018 limit (2^32 - 1) * 32"))
 	}
 	if keyLen == 0 {
 		let empty: List[U8] = []

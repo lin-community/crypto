@@ -117,7 +117,7 @@ fun BenchAesEncryptBlock(b: ^testing.Bench) {
 	let dst = BenchPayload(16)
 	let cipher = match AesCipher.New(key) {
 		.Ok(c) => c
-		.Err(e) => panic ("crypto bench: AesCipher.New failed: " + e)
+		.Err(e) => panic ("crypto bench: AesCipher.New failed: " + e.ToString())
 	}
 	b.Iter(() => {
 		match cipher.EncryptBlockInto(dst, 0, block, 0) {
@@ -147,12 +147,12 @@ fun BenchGhashTable_1KB(b: ^testing.Bench) {
 	let data = BenchPayload(1024)
 	let cipher = match AesCipher.New(BenchPayload(32)) {
 		.Ok(c) => c
-		.Err(e) => panic ("crypto bench: AesCipher.New failed: " + e)
+		.Err(e) => panic ("crypto bench: AesCipher.New failed: " + e.ToString())
 	}
 	let zeroBlock = BenchPayload(16)
 	let h = match cipher.EncryptBlock(zeroBlock) {
 		.Ok(v) => Gf128FromBytes(v, 0)
-		.Err(e) => panic ("crypto bench: EncryptBlock failed: " + e)
+		.Err(e) => panic ("crypto bench: EncryptBlock failed: " + e.ToString())
 	}
 	let table = GfTableFromH(h)
 	b.Iter(() => { b.Keep(GhashTable(table, data, data)) })
@@ -176,7 +176,7 @@ fun BenchAesGcmOpen_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	let sealed = match AesGcmSeal(key, nonce, pt, aad) {
 		.Ok(v) => v
-		.Err(e) => panic ("crypto bench: AesGcmSeal failed: " + e)
+		.Err(e) => panic ("crypto bench: AesGcmSeal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(AesGcmOpen(key, nonce, sealed, aad)) })
@@ -190,7 +190,7 @@ fun BenchAesGcmCipherSeal_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	let cipher = match AesGcmCipher.New(key) {
 		.Ok(c) => c
-		.Err(e) => panic ("crypto bench: AesGcmCipher.New failed: " + e)
+		.Err(e) => panic ("crypto bench: AesGcmCipher.New failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(cipher.Seal(nonce, pt, aad)) })
@@ -204,11 +204,11 @@ fun BenchAesGcmCipherOpen_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	let cipher = match AesGcmCipher.New(key) {
 		.Ok(c) => c
-		.Err(e) => panic ("crypto bench: AesGcmCipher.New failed: " + e)
+		.Err(e) => panic ("crypto bench: AesGcmCipher.New failed: " + e.ToString())
 	}
 	let sealed = match cipher.Seal(nonce, pt, aad) {
 		.Ok(v) => v
-		.Err(e) => panic ("crypto bench: AesGcmCipher.Seal failed: " + e)
+		.Err(e) => panic ("crypto bench: AesGcmCipher.Seal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(cipher.Open(nonce, sealed, aad)) })
@@ -296,7 +296,7 @@ fun BenchChaCha20Poly1305Open_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	let sealed = match ChaCha20Poly1305Seal(key, nonce, pt, aad) {
 		.Ok(v) => v
-		.Err(e) => panic ("crypto bench: ChaCha20Poly1305Seal failed: " + e)
+		.Err(e) => panic ("crypto bench: ChaCha20Poly1305Seal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(ChaCha20Poly1305Open(key, nonce, sealed, aad)) })
@@ -320,7 +320,7 @@ fun BenchXChaCha20Poly1305Open_1KB(b: ^testing.Bench) {
 	let aad = BenchPayload(16)
 	let sealed = match XChaCha20Poly1305Seal(key, nonce, pt, aad) {
 		.Ok(v) => v
-		.Err(e) => panic ("crypto bench: XChaCha20Poly1305Seal failed: " + e)
+		.Err(e) => panic ("crypto bench: XChaCha20Poly1305Seal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
 	b.Iter(() => { b.Keep(XChaCha20Poly1305Open(key, nonce, sealed, aad)) })

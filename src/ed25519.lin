@@ -226,9 +226,12 @@ fun IsCanonicalFieldBytes(yBytes: Slice[U8]) -> Bool {
 
 /// Strictly decodes a 32-byte compressed Ed25519 point (rejects non-canonical `y >= p` and non-canonical `-0`).
 @NoGC
-fun GeFromBytes(s: Slice[U8]) -> GeExtended ! String {
-	if s.Len() != 32 { return .Err("ed25519: point encoding must be 32 bytes") }
+fun GeFromBytes(s: Slice[U8]) -> GeExtended ! CryptoError {
+	if s.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: point encoding must be 32 bytes"))
+	}
 	let signBit = s[31] >> 7 & 1 as U8
+	// SAFETY: all 32 bytes of `yBytes` are overwritten in the loop immediately below before reading.
 	var yBytes: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
 	var i: I64 = 0
 	for i < 32 {
@@ -237,7 +240,7 @@ fun GeFromBytes(s: Slice[U8]) -> GeExtended ! String {
 	}
 	yBytes[31] = yBytes[31] & 0x7f as U8
 	if !IsCanonicalFieldBytes(yBytes.AsSlice()) {
-		return .Err("ed25519: non-canonical y coordinate")
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: non-canonical y coordinate"))
 	}
 
 	let y = FeFromBytes(yBytes.AsSlice())
@@ -253,12 +256,12 @@ fun GeFromBytes(s: Slice[U8]) -> GeExtended ! String {
 		if FeEqual(vx2, FeNeg(u)) {
 			x = FeMul(x, ED25519_SQRT_M1)
 		} else {
-			return .Err("ed25519: point is not on curve")
+			return .Err(CryptoError.New(.InvalidFormat, "ed25519: point is not on curve"))
 		}
 	}
 
 	if FeIsZero(x) && signBit == 1 as U8 {
-		return .Err("ed25519: non-canonical zero x with sign bit set")
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: non-canonical zero x with sign bit set"))
 	}
 	if FeIsNegative(x) != signBit {
 		x = FeNeg(x)
@@ -337,7 +340,9 @@ fun ScReduceWordsArr(words: Slice[U64], totalBits: I64) -> Array[U8, 32] {
 		bit -= 1
 	}
 
+	// SAFETY: `out` is a 32-byte stack array and all 32 bytes are written by the 8x4-byte loop below.
 	var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	// SAFETY: `j * 4` spans 0..28, writing strictly within the 32-byte stack array `out`.
 	unsafe {
 		let op = out.AsPtr()
 		var j: I64 = 0
@@ -413,6 +418,7 @@ fun ScMulAdd(a: Slice[U8], b: Slice[U8], c: Slice[U8]) -> Array[U8, 32] {
 
 @NoGC
 fun ClampEd25519Scalar(digestPrefix: Slice[U8]) -> Array[U8, 32] {
+	// SAFETY: all 32 bytes of `s` are overwritten in the loop immediately below before reading.
 	var s: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
 	var i: I64 = 0
 	for i < 32 {
@@ -451,7 +457,7 @@ def Ed25519KeyPair {
 	}
 
 	/// Signs `message` deterministically under RFC 8032 Ed25519, returning a 64-byte signature.
-	pub fun Sign(self, message: List[U8]) -> List[U8] ! String {
+	pub fun Sign(self, message: List[U8]) -> List[U8] ! CryptoError {
 		Ed25519Sign(self.seed, message)
 	}
 
@@ -474,103 +480,63 @@ fun CopyToArray64(src: Slice[U8]) -> Array[U8, 64] {
 }
 
 /// Derives an RFC 8032 Ed25519 key pair deterministically from a 32-byte `seed`.
-pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Ed25519KeyPair ! String {
-	if seed.Len() != 32 { return .Err("ed25519: seed must be 32 bytes") }
+pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Ed25519KeyPair ! CryptoError {
+	if seed.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "ed25519: seed must be 32 bytes"))
+	}
 	let seedCopy = BytesFromSlice(seed.AsSlice())
-	var seedArr = CopyToArray32(seedCopy.AsSlice())
-	let pubArr = scrypto.Ed25519PublicKey(seedArr)
-	scrypto.Zeroize(seedArr.AsSlice())
+	let pubArr = Ed25519PublicKeyFe51(seedCopy.AsSlice())
 	let pubList = BytesFromSlice(pubArr.AsSlice())
 	let privKey = ConcatBytes(seedCopy, pubList)
 	.Ok(Ed25519KeyPair{ seed: seedCopy; publicKey: pubList; privateKey: privKey })
 }
 
-/// Signs `message` using RFC 8032 Ed25519.
+/// Signs `message` using RFC 8032 Ed25519 with radix-2^51 4-bit windowed scalar multiplication.
 /// Accepts either a 32-byte seed or a 64-byte expanded private key (`seed || publicKey`).
-pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> List[U8] ! String {
+pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> List[U8] ! CryptoError {
 	let keyLen = seedOrPrivateKey.Len()
 	if keyLen != 32 && keyLen != 64 {
-		return .Err("ed25519: signing key must be a 32-byte seed or 64-byte private key")
+		return .Err(CryptoError.New(.InvalidKeyLength, "ed25519: signing key must be a 32-byte seed or 64-byte private key"))
 	}
-	let raw = seedOrPrivateKey.AsSlice()
-	if keyLen == 32 {
-		var seedArr = CopyToArray32(raw)
-		let sig = scrypto.Ed25519Sign(seedArr, message.AsSlice())
-		scrypto.Zeroize(seedArr.AsSlice())
-		return .Ok(BytesFromSlice(sig.AsSlice()))
-	}
-	var seed: Array[U8, 32] = CopyToArray32(raw[0..32])
-	let h = Sha512DigestArray(seed.AsSlice())
-	let a = ClampEd25519Scalar(h.AsSlice()[0..32])
-	let prefix = h.AsSlice()[32..64]
-	let pubArr: Array[U8, 32] = CopyToArray32(raw[32..64])
-
-	// r = SHA-512(prefix || message) mod L
-	let rDigest = Sha512DigestArray2(prefix, message.AsSlice())
-	let r = ScReduce64Arr(rDigest.AsSlice())
-
-	// R = [r]B
-	let rBytes = GeToBytes(GeScalarMult(r.AsSlice(), ED25519_BASE))
-
-	// k = SHA-512(R || A || message) mod L
-	let kDigest = Sha512DigestArray3(rBytes.AsSlice(), pubArr.AsSlice(), message.AsSlice())
-	let k = ScReduce64Arr(kDigest.AsSlice())
-
-	// S = (r + k * a) mod L
-	let sBytes = ScMulAdd(k.AsSlice(), a.AsSlice(), r.AsSlice())
-	let out = List[U8].WithCapacity(64)
-	unsafe {
-		out.SetLen(64)
-		fixed (out) {
-			let op = out.AsPtr()
-			mem.Copy(op, rBytes.AsPtr(), 32)
-			mem.Copy(op + 32, sBytes.AsPtr(), 32)
-		}
-	}
-	unsafe {
-		mem.Zero(seed.AsPtr(), 32)
-		mem.Zero(h.AsPtr(), 64)
-		mem.Zero(a.AsPtr(), 32)
-		mem.Zero(rDigest.AsPtr(), 64)
-		mem.Zero(r.AsPtr(), 32)
-		mem.Zero(kDigest.AsPtr(), 64)
-		mem.Zero(k.AsPtr(), 32)
-		mem.Zero(sBytes.AsPtr(), 32)
-	}
-	.Ok(out)
+	let sig = Ed25519SignFe51(seedOrPrivateKey.AsSlice(), message.AsSlice())
+	.Ok(BytesFromSlice(sig.AsSlice()))
 }
 
 /// Verifies an RFC 8032 Ed25519 `signature` (64 bytes) for `message` under `publicKey` (32 bytes),
-/// returning a descriptive `String` error on failure.
+/// returning a structured `CryptoError` on failure.
 ///
 /// Enforces strict canonical encoding of both `publicKey` and `R`, rejects small-order
 /// (torsion) points for `publicKey` and `R`, enforces strict `S < L` to prevent
 /// signature malleability, and checks the exact group equation `[S]B == R + [k]A`.
-pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Unit ! String {
-	if publicKey.Len() != 32 { return .Err("ed25519: public key must be 32 bytes") }
-	if signature.Len() != 64 { return .Err("ed25519: signature must be 64 bytes") }
+pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Unit ! CryptoError {
+	if publicKey.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "ed25519: public key must be 32 bytes"))
+	}
+	if signature.Len() != 64 {
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: signature must be 64 bytes"))
+	}
 
 	let sig = signature.AsSlice()
 	let rBytes = sig[0..32]
 	let sBytes = sig[32..64]
 	if !ScIsCanonical(sBytes) {
-		return .Err("ed25519: non-canonical signature scalar S >= L")
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: non-canonical signature scalar S >= L"))
 	}
 
 	let pubPoint = try GeFromBytes(publicKey.AsSlice())
 	if GeIsSmallOrder(pubPoint) {
-		return .Err("ed25519: public key is a small-order point")
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: public key is a small-order point"))
 	}
 
 	let rPoint = try GeFromBytes(rBytes)
 	if GeIsSmallOrder(rPoint) {
-		return .Err("ed25519: signature R is a small-order point")
+		return .Err(CryptoError.New(.InvalidFormat, "ed25519: signature R is a small-order point"))
 	}
 
 	let pubArr = CopyToArray32(publicKey.AsSlice())
 	let sigArr = CopyToArray64(sig)
 	if !scrypto.Ed25519Verify(pubArr, message.AsSlice(), sigArr) {
-		return .Err("ed25519: signature verification failed")
+		return .Err(CryptoError.New(.AuthFailed, "ed25519: signature verification failed"))
 	}
 	.Ok(.())
 }

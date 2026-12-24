@@ -44,6 +44,7 @@ fun Sha512CompressSlice(state: *U64, data: Slice[U8], baseOff: I64) {
 		w[j] = w[j - 16] + s0 + w[j - 7] + s1
 		j += 1
 	}
+	// SAFETY: caller guarantees `state` points to a valid 8-word `U64` array; loop reads `w[0..80]` and `kk[0..80]` in bounds.
 	unsafe {
 		let kk = K512
 		var a = state[0]
@@ -86,9 +87,11 @@ fun Sha512CompressSlice(state: *U64, data: Slice[U8], baseOff: I64) {
 def Sha512CoreState {
 	@NoGC
 	fun New(is384: Bool) -> Sha512CoreState {
+		// SAFETY: `buf` is initialized before read via `bufLen` tracking; only `buf[0..bufLen]` is ever read.
+		let buf: Array[U8, 128] = unsafe { mem.Uninit[Array[U8, 128]]() }
 		var st = Sha512CoreState{
 			h: [0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64]
-			buf: unsafe { mem.Uninit[Array[U8, 128]]() }
+			buf: buf
 			bufLen: 0
 			totalBytes: 0 as U64
 			is384: is384
@@ -119,6 +122,7 @@ def Sha512CoreState {
 			off += take
 			if self.bufLen == 128 {
 				var stArr = self.h
+				// SAFETY: `stArr` is an 8-word local `U64` array valid for `Sha512CompressSlice`.
 				unsafe {
 					let sp = stArr.AsPtr()
 					Sha512CompressSlice(sp, self.buf.AsSlice(), 0)
@@ -129,6 +133,7 @@ def Sha512CoreState {
 		}
 		if off + 128 <= n {
 			var stArr = self.h
+			// SAFETY: `stArr` is an 8-word local `U64` array and loop checks `off + 128 <= n`.
 			unsafe {
 				let sp = stArr.AsPtr()
 				for off + 128 <= n {
@@ -165,6 +170,7 @@ def Sha512CoreState {
 		pad[st.bufLen] = 0x80 as U8
 		let zeroStart = st.bufLen + 1
 		let zeroEnd = totalPadLen - 16
+		// SAFETY: `pad` is 256 bytes, `zeroEnd <= 240`, and `totalPadLen - 16` / `totalPadLen - 8` write 8 bytes each within bounds.
 		unsafe {
 			if zeroEnd > zeroStart {
 				mem.Zero(pad.AsPtr() + zeroStart, zeroEnd - zeroStart)
@@ -173,6 +179,7 @@ def Sha512CoreState {
 			bits.WriteU64BE(pad.AsPtr(), totalPadLen - 8, lenLo)
 		}
 		var stArr = st.h
+		// SAFETY: `stArr` is an 8-word local `U64` array and `pad` has length 256 (`totalPadLen` is 128 or 256).
 		unsafe {
 			let sp = stArr.AsPtr()
 			Sha512CompressSlice(sp, pad.AsSlice(), 0)
@@ -183,6 +190,7 @@ def Sha512CoreState {
 		st.h = stArr
 		// SAFETY: all elements are written in the loop immediately below before returning.
 		var out: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
+		// SAFETY: `i * 8` spans 0..56, writing strictly within the 64-byte stack array `out`.
 		unsafe {
 			let op = out.AsPtr()
 			var i: I64 = 0
@@ -260,6 +268,7 @@ fun HmacSha256KeyNew(key: Slice[U8]) -> HmacSha256Key {
 	inner.Update(ipad.AsSlice())
 	var outer = Sha256CoreState.New()
 	outer.Update(opad.AsSlice())
+	// SAFETY: `kPrime`, `ipad`, and `opad` are 64-byte local stack arrays valid for the duration of this call.
 	unsafe {
 		mem.Zero(kPrime.AsPtr(), 64)
 		mem.Zero(ipad.AsPtr(), 64)
@@ -331,6 +340,7 @@ fun HmacSha512KeyNew(key: Slice[U8], is384: Bool) -> HmacSha512Key {
 	inner.Update(ipad.AsSlice())
 	var outer = Sha512CoreState.New(is384)
 	outer.Update(opad.AsSlice())
+	// SAFETY: `kPrime`, `ipad`, and `opad` are 128-byte local stack arrays valid for the duration of this call.
 	unsafe {
 		mem.Zero(kPrime.AsPtr(), 128)
 		mem.Zero(ipad.AsPtr(), 128)

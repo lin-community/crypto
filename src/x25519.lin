@@ -29,9 +29,13 @@ fun CopyToArray32(src: Slice[U8]) -> Array[U8, 32] {
 /// Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using `std.crypto.X25519`.
 ///
 /// For key agreement, prefer `X25519SharedSecret` (or check `!X25519IsAllZero(out)`) to reject low-order points.
-pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
-	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
-	if uCoord.Len() != 32 { return .Err("x25519: u-coordinate must be 32 bytes") }
+pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! CryptoError {
+	if scalar.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "x25519: scalar must be 32 bytes"))
+	}
+	if uCoord.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidInput, "x25519: u-coordinate must be 32 bytes"))
+	}
 	var sArr = CopyToArray32(scalar.AsSlice())
 	let uArr = CopyToArray32(uCoord.AsSlice())
 	let res = scrypto.X25519(sArr, uArr)
@@ -41,26 +45,29 @@ pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! String {
 		.Err(e) => {
 			match e.kind {
 				.InvalidPublicKey => .Ok(ZeroBytes(32))
-				_ => .Err(e.message)
+				_ => .Err(CryptoError.New(.InvalidInput, e.message))
 			}
 		}
 	}
 }
 
-/// Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`).
-pub fun X25519Base(scalar: List[U8]) -> List[U8] ! String {
-	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
-	var sArr = CopyToArray32(scalar.AsSlice())
-	let raw = scrypto.X25519Basepoint(sArr)
-	scrypto.Zeroize(sArr.AsSlice())
+/// Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`)
+/// using the radix-2^51 `X25519BaseFe51` Montgomery ladder.
+pub fun X25519Base(scalar: List[U8]) -> List[U8] ! CryptoError {
+	if scalar.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "x25519: scalar must be 32 bytes"))
+	}
+	let raw = X25519BaseFe51(scalar.AsSlice())
 	.Ok(BytesFromSlice(raw.AsSlice()))
 }
 
 /// Computes an X25519 ECDH shared secret and rejects low-order peer points that produce an all-zero output (RFC 7748 §6.1).
-pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] ! String {
-	if scalar.Len() != 32 { return .Err("x25519: scalar must be 32 bytes") }
+pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] ! CryptoError {
+	if scalar.Len() != 32 {
+		return .Err(CryptoError.New(.InvalidKeyLength, "x25519: scalar must be 32 bytes"))
+	}
 	if peerPublic.Len() != 32 {
-		return .Err("x25519: u-coordinate must be 32 bytes")
+		return .Err(CryptoError.New(.InvalidInput, "x25519: u-coordinate must be 32 bytes"))
 	}
 	var sArr = CopyToArray32(scalar.AsSlice())
 	let pArr = CopyToArray32(peerPublic.AsSlice())
@@ -68,7 +75,7 @@ pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] !
 	scrypto.Zeroize(sArr.AsSlice())
 	match res {
 		.Ok(raw) => .Ok(BytesFromSlice(raw.AsSlice()))
-		.Err(_) => .Err("x25519: low-order point produced all-zero shared secret")
+		.Err(_) => .Err(CryptoError.New(.InvalidInput, "x25519: low-order point produced all-zero shared secret"))
 	}
 }
 
@@ -93,7 +100,7 @@ def X25519KeyPair {
 	}
 
 	/// Computes the ECDH shared secret with `peerPublic`, rejecting all-zero low-order outputs.
-	pub fun SharedSecret(self, peerPublic: List[U8]) -> List[U8] ! String {
+	pub fun SharedSecret(self, peerPublic: List[U8]) -> List[U8] ! CryptoError {
 		X25519SharedSecret(self.privateKey, peerPublic)
 	}
 

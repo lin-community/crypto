@@ -324,10 +324,10 @@ pub struct AesCipher {
 
 def AesCipher {
 	/// Creates an AES cipher for a 16-byte (AES-128), 24-byte (AES-192), or 32-byte (AES-256) key.
-	pub fun New(key: List[U8]) -> AesCipher ! String {
+	pub fun New(key: List[U8]) -> AesCipher ! CryptoError {
 		let kLen = key.Len()
 		if kLen != 16 && kLen != 24 && kLen != 32 {
-			return .Err("aes: key must be 16, 24, or 32 bytes")
+			return .Err(CryptoError.New(.InvalidKeyLength, "aes: key must be 16, 24, or 32 bytes"))
 		}
 		let nk = kLen / 4
 		let nr = nk + 6
@@ -346,8 +346,10 @@ def AesCipher {
 	}
 
 	/// Encrypts a single 16-byte block under AES.
-	pub fun EncryptBlock(self, block: List[U8]) -> List[U8] ! String {
-		if block.Len() != 16 { return .Err("aes: block must be 16 bytes") }
+	pub fun EncryptBlock(self, block: List[U8]) -> List[U8] ! CryptoError {
+		if block.Len() != 16 {
+			return .Err(CryptoError.New(.InvalidInput, "aes: block must be 16 bytes"))
+		}
 		let st = AesEncryptStateWith(self.rk.AsSlice(), self.rounds, block.AsSlice(), 0)
 		let out = List[U8].WithCapacity(16)
 		// SAFETY: preallocated capacity covers the full length; every byte is written before return.
@@ -359,8 +361,10 @@ def AesCipher {
 	}
 
 	/// Decrypts a single 16-byte block under AES.
-	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! String {
-		if block.Len() != 16 { return .Err("aes: block must be 16 bytes") }
+	pub fun DecryptBlock(self, block: List[U8]) -> List[U8] ! CryptoError {
+		if block.Len() != 16 {
+			return .Err(CryptoError.New(.InvalidInput, "aes: block must be 16 bytes"))
+		}
 		let st = AesDecryptStateWith(self.rk.AsSlice(), self.rounds, block.AsSlice(), 0)
 		let out = List[U8].WithCapacity(16)
 		// SAFETY: preallocated capacity covers the full length; every byte is written before return.
@@ -372,12 +376,12 @@ def AesCipher {
 	}
 
 	/// Encrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
-	pub fun EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+	pub fun EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! CryptoError {
 		if srcOff < 0 || srcOff + 16 > src.Len() {
-			return .Err("aes: source slice out of bounds")
+			return .Err(CryptoError.New(.InvalidInput, "aes: source slice out of bounds"))
 		}
 		if dstOff < 0 || dstOff + 16 > dst.Len() {
-			return .Err("aes: destination slice out of bounds")
+			return .Err(CryptoError.New(.InvalidInput, "aes: destination slice out of bounds"))
 		}
 		let st = AesEncryptStateWith(self.rk.AsSlice(), self.rounds, src.AsSlice(), srcOff)
 		st.WriteInto(dst, dstOff)
@@ -385,12 +389,12 @@ def AesCipher {
 	}
 
 	/// Decrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
-	pub fun DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! String {
+	pub fun DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Unit ! CryptoError {
 		if srcOff < 0 || srcOff + 16 > src.Len() {
-			return .Err("aes: source slice out of bounds")
+			return .Err(CryptoError.New(.InvalidInput, "aes: source slice out of bounds"))
 		}
 		if dstOff < 0 || dstOff + 16 > dst.Len() {
-			return .Err("aes: destination slice out of bounds")
+			return .Err(CryptoError.New(.InvalidInput, "aes: destination slice out of bounds"))
 		}
 		let st = AesDecryptStateWith(self.rk.AsSlice(), self.rounds, src.AsSlice(), srcOff)
 		st.WriteInto(dst, dstOff)
@@ -410,8 +414,10 @@ fun AesCtrIncArray(var ctr: Array[U8, 16]) {
 }
 
 /// Encrypts or decrypts `data` using AES-CTR with a 16-byte big-endian initial counter `iv`.
-pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! String {
-	if iv.Len() != 16 { return .Err("aes-ctr: iv must be 16 bytes") }
+pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! CryptoError {
+	if iv.Len() != 16 {
+		return .Err(CryptoError.New(.InvalidNonceLength, "aes-ctr: iv must be 16 bytes"))
+	}
 	let cipher = try AesCipher.New(key)
 	// SAFETY: all elements are written in the loop immediately below before returning.
 	var ctr: Array[U8, 16] = unsafe { mem.Uninit[Array[U8, 16]]() }
@@ -429,6 +435,7 @@ pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! S
 		out.SetLen(n)
 	}
 	fixed (out, key, iv, data) {
+		// SAFETY: `fixed` pins `out` and `data`; `out.Len() == data.Len() == n`, so `op[off + i]` and `data[off + i]` are in bounds.
 		unsafe {
 			let op = out.AsPtr()
 			var off: I64 = 0
@@ -449,7 +456,7 @@ pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! S
 }
 
 /// Alias for `AesCtrCrypt` matching the `*Xor` stream-cipher naming of `ChaCha20Xor`.
-pub fun AesCtrXor(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! String {
+pub fun AesCtrXor(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! CryptoError {
 	AesCtrCrypt(key, iv, data)
 }
 

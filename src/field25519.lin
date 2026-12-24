@@ -381,7 +381,9 @@ fun FeToBytes(f: Fe) -> Array[U8, 32] {
 	let w2 = u5 | u6 << 25 | u7 << 51
 	let w3 = u7 >> 13 | u8 << 12 | u9 << 38
 
+	// SAFETY: `out` is a 32-byte stack array and all 32 bytes are initialized by the four 8-byte writes below.
 	var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	// SAFETY: `out` is a 32-byte stack array; offsets 0, 8, 16, 24 write exactly bytes 0..32.
 	unsafe {
 		let op = out.AsPtr()
 		bits.WriteU64LE(op, 0, w0)

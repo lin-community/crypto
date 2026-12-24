@@ -17,15 +17,15 @@
 NIST FIPS 197 AES-128 / AES-192 / AES-256 block cipher, AES-CTR mode,
 - `pub fun AesSboxByte(x: U8) -> U8` — Computes an entry of the FIPS 197 AES S-box algebraically over GF(2^8) (`0x11B` + affine `0x63`).
 - `pub struct AesCipher { /* private fields */ }` — FIPS 197 AES-128 / AES-192 / AES-256 block cipher with pre-expanded round keys.
-- `pub fun AesCipher.New(key: List[U8]) -> Result[AesCipher,String]` — Creates an AES cipher for a 16-byte (AES-128), 24-byte (AES-192), or 32-byte (AES-256) key.
+- `pub fun AesCipher.New(key: List[U8]) -> Result[AesCipher,CryptoError]` — Creates an AES cipher for a 16-byte (AES-128), 24-byte (AES-192), or 32-byte (AES-256) key.
 - `pub fun AesCipher.Rounds(self) -> I64` — Returns the number of AES rounds (`10`, `12`, or `14`).
 - `pub fun AesCipher.KeySize(self) -> I64` — Returns the key size in bytes (`16`, `24`, or `32`).
-- `pub fun AesCipher.EncryptBlock(self, block: List[U8]) -> Result[List[U8],String]` — Encrypts a single 16-byte block under AES.
-- `pub fun AesCipher.DecryptBlock(self, block: List[U8]) -> Result[List[U8],String]` — Decrypts a single 16-byte block under AES.
-- `pub fun AesCipher.EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Result[Unit,String]` — Encrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
-- `pub fun AesCipher.DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Result[Unit,String]` — Decrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
-- `pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> Result[List[U8],String]` — Encrypts or decrypts `data` using AES-CTR with a 16-byte big-endian initial counter `iv`.
-- `pub fun AesCtrXor(key: List[U8], iv: List[U8], data: List[U8]) -> Result[List[U8],String]` — Alias for `AesCtrCrypt` matching the `*Xor` stream-cipher naming of `ChaCha20Xor`.
+- `pub fun AesCipher.EncryptBlock(self, block: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts a single 16-byte block under AES.
+- `pub fun AesCipher.DecryptBlock(self, block: List[U8]) -> Result[List[U8],CryptoError]` — Decrypts a single 16-byte block under AES.
+- `pub fun AesCipher.EncryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Result[Unit,CryptoError]` — Encrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
+- `pub fun AesCipher.DecryptBlockInto(self, dst: List[U8], dstOff: I64, src: List[U8], srcOff: I64) -> Result[Unit,CryptoError]` — Decrypts 16 bytes from `src[srcOff..srcOff+16]` into `dst[dstOff..dstOff+16]` without allocating.
+- `pub fun AesCtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts or decrypts `data` using AES-CTR with a 16-byte big-endian initial counter `iv`.
+- `pub fun AesCtrXor(key: List[U8], iv: List[U8], data: List[U8]) -> Result[List[U8],CryptoError]` — Alias for `AesCtrCrypt` matching the `*Xor` stream-cipher naming of `ChaCha20Xor`.
 - `pub struct Gf128 { pub hi: U64 pub lo: U64 }` — Element of GF(2^128) represented as two 64-bit limbs (`hi` = first 8 big-endian bytes, `lo` = last 8).
 - `pub fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128` — Reads a 16-byte big-endian GF(2^128) element from `buf[off..off+16]`.
 - `pub fun Gf128ToBytes(v: Gf128) -> List[U8]` — Serializes a GF(2^128) element as 16 big-endian bytes.
@@ -35,37 +35,46 @@ NIST FIPS 197 AES-128 / AES-192 / AES-256 block cipher, AES-CTR mode,
 - `pub fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128`
 - `pub fun GhashUpdateTable(yIn: Gf128, t: GfTable, data: List[U8]) -> Gf128` — Absorbs `data` into GHASH state `yIn`, zero-padding the final partial 16-byte block.
 - `pub fun GhashTable(t: GfTable, aad: List[U8], ct: List[U8]) -> Gf128` — Computes the GHASH-128 value over `aad` and `ct` using a precomputed 4-bit table for `H`.
-- `pub struct AesGcmCipher { /* private fields */ }` — Reusable AES-128/192/256-GCM AEAD context caching pre-expanded round keys and a 4-bit GHASH table.
-- `pub fun AesGcmCipher.New(key: List[U8]) -> Result[AesGcmCipher,String]` — Initializes an AES-128-GCM (16-byte key), AES-192-GCM (24-byte key), or AES-256-GCM (32-byte key) context.
-- `pub fun AesGcmCipher.Seal(self, nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext`, returning `ciphertext || tag` (16-byte tag).
-- `pub fun AesGcmCipher.Open(self, nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Verifies the 16-byte authentication tag in constant time and decrypts `ciphertextWithTag`.
-- `pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under AES-128/192/256-GCM (NIST SP 800-38D).
-- `pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Verifies the 16-byte authentication tag in constant time and decrypts AES-GCM `ciphertextWithTag`.
-- `pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Decrypts an AES-GCM payload produced by `AesGcmSealRandom` (`nonce(12) || ciphertext || tag(16)`).
-- `pub fun ChaCha20Block(key: List[U8], counter: U32, nonce: List[U8]) -> Result[List[U8],String]` — Computes a single 64-byte RFC 8439 ChaCha20 keystream block for a 32-byte `key`, `counter`, and 12-byte `nonce`.
-- `pub fun ChaCha20Xor(key: List[U8], counter: U32, nonce: List[U8], data: List[U8]) -> Result[List[U8],String]` — Encrypts or decrypts `data` with RFC 8439 ChaCha20 using a 32-byte `key`, initial `counter`, and 12-byte `nonce`.
-- `pub fun HChaCha20(key: List[U8], nonce16: List[U8]) -> Result[List[U8],String]` — Computes the 32-byte HChaCha20 subkey from a 32-byte `key` and 16-byte `nonce16` (draft-irtf-cfrg-xchacha §2.2).
-- `pub fun Poly1305Mac(key32: List[U8], msg: List[U8]) -> Result[List[U8],String]` — Computes the 16-byte RFC 8439 Poly1305 one-time authenticator for `msg` under 32-byte `key32`.
-- `pub fun ChaCha20Poly1305Seal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under RFC 8439 ChaCha20-Poly1305 (32-byte `key`, 12-byte `nonce`).
-- `pub fun ChaCha20Poly1305Open(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Verifies the 16-byte Poly1305 tag in constant time and decrypts RFC 8439 ChaCha20-Poly1305 `ciphertextWithTag`.
-- `pub fun ChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Decrypts a ChaCha20-Poly1305 payload produced by `ChaCha20Poly1305SealRandom` (`nonce(12) || ciphertext || tag(16)`).
-- `pub fun XChaCha20Poly1305Seal(key: List[U8], nonce24: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 (32-byte `key`, 24-byte `nonce24`).
-- `pub fun XChaCha20Poly1305Open(key: List[U8], nonce24: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Verifies the 16-byte Poly1305 tag in constant time and decrypts XChaCha20-Poly1305 `ciphertextWithTag`.
-- `pub fun XChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Decrypts an XChaCha20-Poly1305 payload produced by `XChaCha20Poly1305SealRandom` (`nonce(24) || ciphertext || tag(16)`).
+- `pub struct AesGcmCipher { /* private fields */ }` — Reusable AES-128/192/256-GCM AEAD context caching pre-expanded round keys, a 4-bit GHASH table,
+- `pub fun AesGcmCipher.New(key: List[U8]) -> Result[AesGcmCipher,CryptoError]` — Initializes an AES-128-GCM (16-byte key), AES-192-GCM (24-byte key), or AES-256-GCM (32-byte key) context.
+- `pub fun AesGcmCipher.Seal(self, nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext`, returning `ciphertext || tag` (16-byte tag).
+- `pub fun AesGcmCipher.Open(self, nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Verifies the 16-byte authentication tag in constant time and decrypts `ciphertextWithTag`.
+- `pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext` under AES-128/192/256-GCM (NIST SP 800-38D).
+- `pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Verifies the 16-byte authentication tag in constant time and decrypts AES-GCM `ciphertextWithTag`.
+- `pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Decrypts an AES-GCM payload produced by `AesGcmSealRandom` (`nonce(12) || ciphertext || tag(16)`).
+- `pub struct FastAesGcm { /* private fields */ }` — Hardware AES-128/256-GCM context supporting zero-allocation `SealPartsInto` and `OpenInto`.
+- `pub fun FastAesGcm.New(key: Slice[U8]) -> Option[FastAesGcm]`
+- `pub fun FastAesGcm.Zeroize(var self)` — Overwrites cached round keys and GHASH subkey fields with zeros.
+- `pub fun FastAesGcm.SealPartsInto(self, nonce: Slice[U8], first: Slice[U8], second: Slice[U8], aad: Slice[U8], out: List[U8], outOff: I64)` — Encrypts `first || second` using 12-byte `nonce` and `aad`, writing `ciphertext || 16-byte tag`
+- `pub fun FastAesGcm.OpenInto(self, nonce: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8], out: List[U8]) -> Bool` — Verifies the 16-byte tag in constant time and decrypts `ciphertextWithTag` directly into `out[0..ctLen]`
+- `pub fun ChaCha20Block(key: List[U8], counter: U32, nonce: List[U8]) -> Result[List[U8],CryptoError]` — Computes a single 64-byte RFC 8439 ChaCha20 keystream block for a 32-byte `key`, `counter`, and 12-byte `nonce`.
+- `pub fun ChaCha20Xor(key: List[U8], counter: U32, nonce: List[U8], data: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts or decrypts `data` with RFC 8439 ChaCha20 using a 32-byte `key`, initial `counter`, and 12-byte `nonce`.
+- `pub fun HChaCha20(key: List[U8], nonce16: List[U8]) -> Result[List[U8],CryptoError]` — Computes the 32-byte HChaCha20 subkey from a 32-byte `key` and 16-byte `nonce16` (draft-irtf-cfrg-xchacha §2.2).
+- `pub fun ChaCha20Poly1305Seal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext` under RFC 8439 ChaCha20-Poly1305 (32-byte `key`, 12-byte `nonce`).
+- `pub fun ChaCha20Poly1305Open(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Verifies the 16-byte Poly1305 tag in constant time and decrypts RFC 8439 ChaCha20-Poly1305 `ciphertextWithTag`.
+- `pub fun ChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Decrypts a ChaCha20-Poly1305 payload produced by `ChaCha20Poly1305SealRandom` (`nonce(12) || ciphertext || tag(16)`).
+- `pub fun XChaCha20Poly1305Seal(key: List[U8], nonce24: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 (32-byte `key`, 24-byte `nonce24`).
+- `pub fun XChaCha20Poly1305Open(key: List[U8], nonce24: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Verifies the 16-byte Poly1305 tag in constant time and decrypts XChaCha20-Poly1305 `ciphertextWithTag`.
+- `pub fun XChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Decrypts an XChaCha20-Poly1305 payload produced by `XChaCha20Poly1305SealRandom` (`nonce(24) || ciphertext || tag(16)`).
+- `pub fun X25519BaseFe51(scalar: Slice[U8]) -> Array[U8,32]` — Fast RFC 7748 `X25519(scalar, 9)` using radix-2^51 Montgomery ladder.
 - `pub struct Ed25519KeyPair { pub seed: List[U8] pub publicKey: List[U8] pub privateKey: List[U8] }` — An RFC 8032 Ed25519 key pair containing the 32-byte `seed`, 32-byte `publicKey`, and 64-byte `privateKey` (`seed || publicKey`).
 - `pub fun Ed25519KeyPair.Seed(self) -> List[U8]` — Returns a copy of the 32-byte seed.
 - `pub fun Ed25519KeyPair.PublicKey(self) -> List[U8]` — Returns a copy of the 32-byte public key.
 - `pub fun Ed25519KeyPair.PrivateKey(self) -> List[U8]` — Returns a copy of the 64-byte expanded private key (`seed || publicKey`).
-- `pub fun Ed25519KeyPair.Sign(self, message: List[U8]) -> Result[List[U8],String]` — Signs `message` deterministically under RFC 8032 Ed25519, returning a 64-byte signature.
+- `pub fun Ed25519KeyPair.Sign(self, message: List[U8]) -> Result[List[U8],CryptoError]` — Signs `message` deterministically under RFC 8032 Ed25519, returning a 64-byte signature.
 - `pub fun Ed25519KeyPair.Zeroize(self)` — Overwrites the seed and private key bytes in place with zeros.
-- `pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Result[Ed25519KeyPair,String]` — Derives an RFC 8032 Ed25519 key pair deterministically from a 32-byte `seed`.
-- `pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> Result[List[U8],String]` — Signs `message` using RFC 8032 Ed25519.
-- `pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Result[Unit,String]` — Verifies an RFC 8032 Ed25519 `signature` (64 bytes) for `message` under `publicKey` (32 bytes),
+- `pub fun Ed25519KeyPairFromSeed(seed: List[U8]) -> Result[Ed25519KeyPair,CryptoError]` — Derives an RFC 8032 Ed25519 key pair deterministically from a 32-byte `seed`.
+- `pub fun Ed25519Sign(seedOrPrivateKey: List[U8], message: List[U8]) -> Result[List[U8],CryptoError]` — Signs `message` using RFC 8032 Ed25519 with radix-2^51 4-bit windowed scalar multiplication.
+- `pub fun Ed25519VerifyStrict(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Result[Unit,CryptoError]` — Verifies an RFC 8032 Ed25519 `signature` (64 bytes) for `message` under `publicKey` (32 bytes),
 - `pub fun Ed25519Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool` — Verifies an RFC 8032 Ed25519 `signature` (64 bytes) for `message` under `publicKey` (32 bytes).
+- `pub fun Ed25519PublicKeyFe51(seed: Slice[U8]) -> Array[U8,32]` — Fast RFC 8032 Ed25519 public key derivation from a 32-byte seed using radix-2^51 arithmetic.
+- `pub fun Ed25519SignFe51(seedOrPrivateKey: Slice[U8], message: Slice[U8]) -> Array[U8,64]` — Fast RFC 8032 `Ed25519Sign` using radix-2^51 4-bit windowed fixed-base scalar multiplication.
 - `pub enum CryptoErrorKind { InvalidKeyLength InvalidNonceLength InvalidInput AuthFailed InvalidFormat }`
+- `pub fun CryptoErrorKind.Eq(self, other: CryptoErrorKind) -> Bool`
 - `pub fun CryptoErrorKind.ToString(self) -> String`
 - `pub struct CryptoError { pub kind: CryptoErrorKind pub message: String }`
 - `pub fun CryptoError.New(kind: CryptoErrorKind, message: String) -> CryptoError`
+- `pub fun CryptoError.Eq(self, other: CryptoError) -> Bool`
 - `pub fun CryptoError.ToString(self) -> String`
 - `pub fun AesGcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Seals plaintext under AES-GCM returning a structured `CryptoError` on invalid parameters.
 - `pub fun AesGcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Opens AES-GCM ciphertext returning a structured `CryptoError` (distinguishing auth failures).
@@ -76,17 +85,17 @@ NIST FIPS 197 AES-128 / AES-192 / AES-256 block cipher, AES-CTR mode,
 - `pub fun HkdfSha256Extract(salt: List[U8], ikm: List[U8]) -> List[U8]` — RFC 5869 HKDF-Extract using HMAC-SHA256 (delegated to `std.crypto.HkdfExtractSha256`).
 - `pub fun HkdfSha384Extract(salt: List[U8], ikm: List[U8]) -> List[U8]` — RFC 5869 HKDF-Extract using HMAC-SHA384 (delegated to `std.crypto.HkdfExtractSha384`).
 - `pub fun HkdfSha512Extract(salt: List[U8], ikm: List[U8]) -> List[U8]` — RFC 5869 HKDF-Extract using HMAC-SHA512.
-- `pub fun HkdfSha256Expand(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 HKDF-Expand using HMAC-SHA256 (`prk.Len() >= 32`, `0 <= length <= 255 * 32`).
-- `pub fun HkdfSha256(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 one-shot HKDF-SHA256 (Extract then Expand, delegated to `std.crypto`).
-- `pub fun HkdfSha384Expand(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 HKDF-Expand using HMAC-SHA384 (`prk.Len() >= 48`, `0 <= length <= 255 * 48`).
-- `pub fun HkdfSha384(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 one-shot HKDF-SHA384 (Extract then Expand, delegated to `std.crypto`).
-- `pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 HKDF-Expand using HMAC-SHA512 (`prk.Len() >= 64`, `0 <= length <= 255 * 64`).
-- `pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],String]` — RFC 5869 one-shot HKDF-SHA512 (Extract then Expand).
-- `pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, keyLen: I64) -> Result[List[U8],String]` — RFC 8018 PBKDF2-HMAC-SHA256 key derivation (`iterations >= 1`, `0 <= keyLen <= (2^32 - 1) * 32`).
+- `pub fun HkdfSha256Expand(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],CryptoError]` — RFC 5869 HKDF-Expand using HMAC-SHA256 (`prk.Len() >= 32`, `0 <= length <= 255 * 32`).
+- `pub fun HkdfSha256(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],CryptoError]` — RFC 5869 one-shot HKDF-SHA256 (Extract then Expand, delegated to `std.crypto`).
+- `pub fun HkdfSha384Expand(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],CryptoError]` — RFC 5869 HKDF-Expand using HMAC-SHA384 (`prk.Len() >= 48`, `0 <= length <= 255 * 48`).
+- `pub fun HkdfSha384(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],CryptoError]` — RFC 5869 one-shot HKDF-SHA384 (Extract then Expand, delegated to `std.crypto`).
+- `pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> Result[List[U8],CryptoError]` — RFC 5869 HKDF-Expand using HMAC-SHA512 (`prk.Len() >= 64`, `0 <= length <= 255 * 64`).
+- `pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> Result[List[U8],CryptoError]` — RFC 5869 one-shot HKDF-SHA512 (Extract then Expand).
+- `pub fun Pbkdf2HmacSha256(password: List[U8], salt: List[U8], iterations: I64, keyLen: I64) -> Result[List[U8],CryptoError]` — RFC 8018 PBKDF2-HMAC-SHA256 key derivation (`iterations >= 1`, `0 <= keyLen <= (2^32 - 1) * 32`).
 - `pub fun StringToBytes(s: String) -> List[U8]` — Converts the raw UTF-8 bytes of `s` into a `List[U8]`.
 - `pub fun BytesToString(bytes: List[U8]) -> String` — Builds a `String` from raw `bytes`.
 - `pub fun BytesToHex(bytes: List[U8]) -> String` — Encodes `bytes` as a lowercase hexadecimal string.
-- `pub fun HexToBytes(hex: String) -> Result[List[U8],String]` — Decodes an even-length hexadecimal string (upper or lower case) into raw bytes.
+- `pub fun HexToBytes(hex: String) -> Result[List[U8],CryptoError]` — Decodes an even-length hexadecimal string (upper or lower case) into raw bytes.
 - `pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool` — Compares two byte lists in constant time with respect to their contents.
 - `pub fun Zeroize(buf: List[U8])` — Overwrites every byte in `buf` with zero using volatile stores (`std.crypto.Zeroize`).
 - `pub struct Sha256Hasher { /* private fields */ }` — Streaming FIPS 180-4 SHA-256 cryptographic hash state.
@@ -119,18 +128,19 @@ NIST FIPS 197 AES-128 / AES-192 / AES-256 block cipher, AES-CTR mode,
 - `pub fun Sha384(data: List[U8]) -> List[U8]` — Computes the 48-byte SHA-384 digest of `data` (delegated to `std.crypto.Sha384`).
 - `pub fun Sha384Hex(data: List[U8]) -> String` — Computes the lowercase hex SHA-384 digest of `data` (delegated to `std.crypto.Sha384`).
 - `pub fun Sha384String(s: String) -> List[U8]` — Computes the 48-byte SHA-384 digest of `s`.
-- `pub fun X25519GenerateKey() -> Result[X25519KeyPair,String]` — Generates a fresh X25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
-- `pub fun Ed25519GenerateKey() -> Result[Ed25519KeyPair,String]` — Generates a fresh Ed25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
-- `pub fun AesGcmSealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under AES-GCM using a fresh 12-byte OS CSPRNG nonce.
-- `pub fun ChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under ChaCha20-Poly1305 using a fresh 12-byte OS CSPRNG nonce.
-- `pub fun XChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],String]` — Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 using a fresh 24-byte OS CSPRNG nonce.
+- `pub fun Poly1305Mac(key32: List[U8], msg: List[U8]) -> Result[List[U8],CryptoError]` — Computes the 16-byte RFC 8439 Poly1305 one-time authenticator for `msg` under 32-byte `key32`.
+- `pub fun X25519GenerateKey() -> Result[X25519KeyPair,CryptoError]` — Generates a fresh X25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
+- `pub fun Ed25519GenerateKey() -> Result[Ed25519KeyPair,CryptoError]` — Generates a fresh Ed25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
+- `pub fun AesGcmSealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext` under AES-GCM using a fresh 12-byte OS CSPRNG nonce.
+- `pub fun ChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext` under ChaCha20-Poly1305 using a fresh 12-byte OS CSPRNG nonce.
+- `pub fun XChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> Result[List[U8],CryptoError]` — Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 using a fresh 24-byte OS CSPRNG nonce.
 - `pub fun X25519IsAllZero(bytes: List[U8]) -> Bool` — Constant-time check returning `true` iff every byte in `bytes` is zero.
-- `pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> Result[List[U8],String]` — Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using `std.crypto.X25519`.
-- `pub fun X25519Base(scalar: List[U8]) -> Result[List[U8],String]` — Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`).
-- `pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> Result[List[U8],String]` — Computes an X25519 ECDH shared secret and rejects low-order peer points that produce an all-zero output (RFC 7748 §6.1).
+- `pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> Result[List[U8],CryptoError]` — Computes the RFC 7748 X25519 scalar multiplication `X25519(scalar, uCoord)` using `std.crypto.X25519`.
+- `pub fun X25519Base(scalar: List[U8]) -> Result[List[U8],CryptoError]` — Computes the X25519 public key corresponding to a 32-byte private `scalar` (`X25519(scalar, 9)`)
+- `pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> Result[List[U8],CryptoError]` — Computes an X25519 ECDH shared secret and rejects low-order peer points that produce an all-zero output (RFC 7748 §6.1).
 - `pub struct X25519KeyPair { pub privateKey: List[U8] pub publicKey: List[U8] }` — An X25519 key pair consisting of a 32-byte private key and 32-byte public key.
 - `pub fun X25519KeyPair.PublicKey(self) -> List[U8]` — Returns a copy of the 32-byte public key.
 - `pub fun X25519KeyPair.PrivateKey(self) -> List[U8]` — Returns a copy of the 32-byte private key.
-- `pub fun X25519KeyPair.SharedSecret(self, peerPublic: List[U8]) -> Result[List[U8],String]` — Computes the ECDH shared secret with `peerPublic`, rejecting all-zero low-order outputs.
+- `pub fun X25519KeyPair.SharedSecret(self, peerPublic: List[U8]) -> Result[List[U8],CryptoError]` — Computes the ECDH shared secret with `peerPublic`, rejecting all-zero low-order outputs.
 - `pub fun X25519KeyPair.Zeroize(self)` — Overwrites the private key bytes in place with zeros.
 

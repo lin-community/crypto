@@ -71,6 +71,7 @@ fun HexFromSlice(data: Slice[U8]) -> String {
 	let out = List[U8].WithCapacity(outLen)
 	let hex = HEX_LOWER
 	fixed (data, out, hex) {
+		// SAFETY: `fixed` pins `data`, `out`, and `hex`; `out` has capacity `2 * n`, and `j` runs over `0..2*n` writing every byte before `SetLen`.
 		unsafe {
 			let dp = data.AsPtr()
 			let op = out.AsPtr()
@@ -105,16 +106,20 @@ fun HexDigitValue(b: U8) -> I64 {
 }
 
 /// Decodes an even-length hexadecimal string (upper or lower case) into raw bytes.
-pub fun HexToBytes(hex: String) -> List[U8] ! String {
+pub fun HexToBytes(hex: String) -> List[U8] ! CryptoError {
 	let n = hex.Len()
-	if n % 2 != 0 { return .Err("crypto: odd-length hex string") }
+	if n % 2 != 0 {
+		return .Err(CryptoError.New(.InvalidFormat, "crypto: odd-length hex string"))
+	}
 	let out = List[U8].WithCapacity(n / 2)
 	let hb = hex.Bytes()
 	var i: I64 = 0
 	for i < n {
 		let hi = HexDigitValue(hb[i])
 		let lo = HexDigitValue(hb[i + 1])
-		if hi < 0 || lo < 0 { return .Err("crypto: invalid hex character") }
+		if hi < 0 || lo < 0 {
+			return .Err(CryptoError.New(.InvalidFormat, "crypto: invalid hex character"))
+		}
 		out.Push((hi << 4 | lo) as U8)
 		i += 2
 	}
@@ -148,6 +153,7 @@ fun ZeroBytes(n: I64) -> List[U8] {
 		out.SetLen(n)
 	}
 	fixed (out) {
+		// SAFETY: `fixed` pins `out`, which has length `n` bytes set immediately above.
 		unsafe {
 			mem.Zero(out.AsPtr(), n)
 		}
@@ -231,6 +237,7 @@ fun Sha256CompressSlice(state: *U32, data: Slice[U8], baseOff: I64) {
 		w[j] = w[j - 16] + s0 + w[j - 7] + s1
 		j += 1
 	}
+	// SAFETY: caller guarantees `state` points to a valid 8-word `U32` array; loop reads `w[0..64]` and `kk[0..64]` in bounds.
 	unsafe {
 		var a = state[0]
 		var b = state[1]
@@ -272,9 +279,11 @@ fun Sha256CompressSlice(state: *U32, data: Slice[U8], baseOff: I64) {
 def Sha256CoreState {
 	@NoGC
 	fun New() -> Sha256CoreState {
+		// SAFETY: `buf` is initialized before read via `bufLen` tracking; only `buf[0..bufLen]` is ever read.
+		let buf: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
 		Sha256CoreState{
 			h: [0x6a09e667 as U32, 0xbb67ae85 as U32, 0x3c6ef372 as U32, 0xa54ff53a as U32, 0x510e527f as U32, 0x9b05688c as U32, 0x1f83d9ab as U32, 0x5be0cd19 as U32]
-			buf: unsafe { mem.Uninit[Array[U8, 64]]() }
+			buf: buf
 			bufLen: 0
 			totalBytes: 0 as U64
 		}
@@ -298,6 +307,7 @@ def Sha256CoreState {
 			off += take
 			if self.bufLen == 64 {
 				var stArr = self.h
+				// SAFETY: `stArr` is an 8-word local `U32` array valid for `Sha256CompressSlice`.
 				unsafe {
 					let sp = stArr.AsPtr()
 					Sha256CompressSlice(sp, self.buf.AsSlice(), 0)
@@ -308,6 +318,7 @@ def Sha256CoreState {
 		}
 		if off + 64 <= n {
 			var stArr = self.h
+			// SAFETY: `stArr` is an 8-word local `U32` array and loop checks `off + 64 <= n`.
 			unsafe {
 				let sp = stArr.AsPtr()
 				for off + 64 <= n {
@@ -343,6 +354,7 @@ def Sha256CoreState {
 		pad[st.bufLen] = 0x80 as U8
 		let zeroStart = st.bufLen + 1
 		let zeroEnd = totalPadLen - 8
+		// SAFETY: `pad` is 128 bytes, `zeroEnd <= 120`, and `totalPadLen - 8` writes 8 bytes within bounds.
 		unsafe {
 			if zeroEnd > zeroStart {
 				mem.Zero(pad.AsPtr() + zeroStart, zeroEnd - zeroStart)
@@ -350,6 +362,7 @@ def Sha256CoreState {
 			bits.WriteU64BE(pad.AsPtr(), totalPadLen - 8, bitLen)
 		}
 		var stArr = st.h
+		// SAFETY: `stArr` is an 8-word local `U32` array and `pad` has length 128 (`totalPadLen` is 64 or 128).
 		unsafe {
 			let sp = stArr.AsPtr()
 			Sha256CompressSlice(sp, pad.AsSlice(), 0)
@@ -360,6 +373,7 @@ def Sha256CoreState {
 		st.h = stArr
 		// SAFETY: all elements are written in the loop immediately below before returning.
 		var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+		// SAFETY: `i * 4` spans 0..28, writing strictly within the 32-byte stack array `out`.
 		unsafe {
 			let op = out.AsPtr()
 			var i: I64 = 0

@@ -6,7 +6,7 @@ fun MustHex(t: ^testing.Test, hex: String) -> List[U8] {
 	match HexToBytes(hex) {
 		.Ok(bs) => bs
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			let empty: List[U8] = []
 			empty
 		}
@@ -125,7 +125,7 @@ fun TestHmacHkdfPbkdf2AndHelpers(t: ^testing.Test) {
 	let info1 = MustHex(t, "f0f1f2f3f4f5f6f7f8f9")
 	match HkdfSha256(ikm1, salt1, info1, 42) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	let ikm2 = RangeBytes(0x00, 0x50)
@@ -134,20 +134,20 @@ fun TestHmacHkdfPbkdf2AndHelpers(t: ^testing.Test) {
 	t.Equal(BytesToHex(HkdfSha256Extract(salt2, ikm2)), "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244")
 	match HkdfSha256(ikm2, salt2, info2, 82) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	let empty: List[U8] = []
 	t.Equal(BytesToHex(HkdfSha256Extract(empty, ikm1)), "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04")
 	match HkdfSha256(ikm1, empty, empty, 42) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// HKDF-SHA512 cross-verified against OpenSSL 3
 	match HkdfSha512(ikm1, salt1, info1, 72) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cbcce0dff7098769cf15959867d571c1715450cb530137be3fb62f3cf32b84")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// HKDF length limits
@@ -165,19 +165,19 @@ fun TestHmacHkdfPbkdf2AndHelpers(t: ^testing.Test) {
 	let salt = StringToBytes("salt")
 	match Pbkdf2HmacSha256(pw, salt, 1, 32) {
 		.Ok(dk) => t.Equal(BytesToHex(dk), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(pw, salt, 2, 32) {
 		.Ok(dk) => t.Equal(BytesToHex(dk), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(pw, salt, 4096, 32) {
 		.Ok(dk) => t.Equal(BytesToHex(dk), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(StringToBytes("passwordPASSWORDpassword"), StringToBytes("saltSALTsaltSALTsaltSALTsaltSALTsalt"), 4096, 40) {
 		.Ok(dk) => t.Equal(BytesToHex(dk), "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(pw, salt, 0, 32) {
 		.Ok(_) => t.Fail("expected error for iterations == 0")
@@ -224,13 +224,13 @@ fun TestAesFips197AndCtr(t: ^testing.Test) {
 					t.Equal(BytesToHex(ct), "69c4e0d86a7b0430d8cdb78070b4c55a")
 					match c.DecryptBlock(ct) {
 						.Ok(dec) => t.Equal(BytesToHex(dec), BytesToHex(pt))
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// FIPS 197 Appendix C.2 (AES-192)
@@ -244,13 +244,13 @@ fun TestAesFips197AndCtr(t: ^testing.Test) {
 					t.Equal(BytesToHex(ct), "dda97ca4864cdfe06eaf70a0ec0d7191")
 					match c.DecryptBlock(ct) {
 						.Ok(dec) => t.Equal(BytesToHex(dec), BytesToHex(pt))
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// FIPS 197 Appendix C.3 (AES-256)
@@ -264,13 +264,13 @@ fun TestAesFips197AndCtr(t: ^testing.Test) {
 					t.Equal(BytesToHex(ct), "8ea2b7ca516745bfeafc49904b496089")
 					match c.DecryptBlock(ct) {
 						.Ok(dec) => t.Equal(BytesToHex(dec), BytesToHex(pt))
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Reject invalid key size
@@ -288,10 +288,10 @@ fun TestAesFips197AndCtr(t: ^testing.Test) {
 			t.Equal(BytesToHex(ct), "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee")
 			match AesCtrCrypt(ctrKey, ctrIv, ct) {
 				.Ok(rt) => t.Equal(BytesToHex(rt), BytesToHex(ctrPt))
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -306,7 +306,7 @@ fun AssertAesGcmVector(t: ^testing.Test, keyHex: String, nonceHex: String, ptHex
 			t.Equal(BytesToHex(sealed), expectedCtHex + expectedTagHex)
 			match AesGcmOpen(key, nonce, sealed, aad) {
 				.Ok(opened) => t.Equal(BytesToHex(opened), ptHex)
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 			// Flipping a tag bit must fail authentication
 			let badTag = FlipBit(sealed, sealed.Len() - 1, 1 as U8)
@@ -321,7 +321,7 @@ fun AssertAesGcmVector(t: ^testing.Test, keyHex: String, nonceHex: String, ptHex
 				.Err(_) => {}
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Reusable pre-expanded context must match the same vectors bit-for-bit
@@ -332,17 +332,17 @@ fun AssertAesGcmVector(t: ^testing.Test, keyHex: String, nonceHex: String, ptHex
 					t.Equal(BytesToHex(sealed), expectedCtHex + expectedTagHex)
 					match cipher.Open(nonce, sealed, aad) {
 						.Ok(opened) => t.Equal(BytesToHex(opened), ptHex)
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 					match cipher.Open(nonce, FlipBit(sealed, sealed.Len() - 1, 1 as U8), aad) {
 						.Ok(_) => t.Fail("expected AesGcmCipher auth failure on modified tag")
 						.Err(_) => {}
 					}
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -389,7 +389,7 @@ fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
 	let nonce232 = MustHex(t, "000000090000004a00000000")
 	match ChaCha20Block(key232, 1 as U32, nonce232) {
 		.Ok(blk) => t.Equal(BytesToHex(blk), "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// RFC 8439 §2.4.2 ChaCha20 encryption
@@ -400,10 +400,10 @@ fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
 			t.Equal(BytesToHex(ct), "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d")
 			match ChaCha20Xor(key232, 1 as U32, nonce242, ct) {
 				.Ok(rt) => t.Equal(BytesToString(rt), BytesToString(ptSunscreen))
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// RFC 8439 §2.5.2 Poly1305 MAC
@@ -411,7 +411,7 @@ fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
 	let polyMsg = StringToBytes("Cryptographic Forum Research Group")
 	match Poly1305Mac(polyKey, polyMsg) {
 		.Ok(tag) => t.Equal(BytesToHex(tag), "a8061dc1305136c6c22b8baf0c0127a9")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// RFC 8439 §2.8.2 ChaCha20-Poly1305 AEAD
@@ -425,7 +425,7 @@ fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
 			t.Equal(BytesToHex(sealed), expectedAeadCt + expectedAeadTag)
 			match ChaCha20Poly1305Open(aeadKey, aeadNonce, sealed, aeadAad) {
 				.Ok(opened) => t.Equal(BytesToString(opened), BytesToString(ptSunscreen))
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 			// Tamper ciphertext, tag, and AAD
 			match ChaCha20Poly1305Open(aeadKey, aeadNonce, FlipBit(sealed, 0, 1 as U8), aeadAad) {
@@ -441,14 +441,14 @@ fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
 				.Err(_) => {}
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// draft-irtf-cfrg-xchacha §2.2.1 HChaCha20
 	let hcNonce = MustHex(t, "000000090000004a0000000031415927")
 	match HChaCha20(key232, hcNonce) {
 		.Ok(subkey) => t.Equal(BytesToHex(subkey), "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// draft-irtf-cfrg-xchacha §A.3.1 XChaCha20-Poly1305
@@ -460,14 +460,14 @@ fun TestChaCha20Poly1305AndXChaChaVectors(t: ^testing.Test) {
 			t.Equal(BytesToHex(sealed), expectedXCt + expectedXTag)
 			match XChaCha20Poly1305Open(aeadKey, xNonce, sealed, aeadAad) {
 				.Ok(opened) => t.Equal(BytesToString(opened), BytesToString(ptSunscreen))
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 			match XChaCha20Poly1305Open(aeadKey, xNonce, FlipBit(sealed, sealed.Len() - 1, 0x80 as U8), aeadAad) {
 				.Ok(_) => t.Fail("expected XChaCha20-Poly1305 auth failure on tampered tag")
 				.Err(_) => {}
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -482,7 +482,7 @@ fun TestX25519Rfc7748Vectors(t: ^testing.Test) {
 	let u1 = MustHex(t, "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
 	match X25519(s1, u1) {
 		.Ok(out) => t.Equal(BytesToHex(out), "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// RFC 7748 §5.2 Vector 2
@@ -490,7 +490,7 @@ fun TestX25519Rfc7748Vectors(t: ^testing.Test) {
 	let u2 = MustHex(t, "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493")
 	match X25519(s2, u2) {
 		.Ok(out) => t.Equal(BytesToHex(out), "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// RFC 7748 §5.2 Iterated test: 1 iteration and 1,000 iterations
@@ -504,7 +504,7 @@ fun TestX25519Rfc7748Vectors(t: ^testing.Test) {
 				u = k
 				k = nxt
 			}
-			.Err(e) => t.Fail(e)
+			.Err(e) => t.Fail(e.ToString())
 		}
 		if it == 1 {
 			t.Equal(BytesToHex(k), "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079")
@@ -528,17 +528,17 @@ fun TestX25519Rfc7748Vectors(t: ^testing.Test) {
 					t.Equal(BytesToHex(bobPub), expectedBobPub)
 					match X25519SharedSecret(alicePriv, bobPub) {
 						.Ok(ss1) => t.Equal(BytesToHex(ss1), expectedShared)
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 					match X25519SharedSecret(bobPriv, alicePub) {
 						.Ok(ss2) => t.Equal(BytesToHex(ss2), expectedShared)
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Low-order point rejection (all-zero output)
@@ -561,14 +561,14 @@ fun TestX25519Rfc7748Vectors(t: ^testing.Test) {
 				match kpA.SharedSecret(kpB.publicKey) {
 					.Ok(ssA) => match kpB.SharedSecret(kpA.publicKey) {
 						.Ok(ssB) => t.Assert(ConstantTimeEqual(ssA, ssB))
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
-					.Err(e) => t.Fail(e)
+					.Err(e) => t.Fail(e.ToString())
 				}
 			}
-			.Err(e) => t.Fail(e)
+			.Err(e) => t.Fail(e.ToString())
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -585,7 +585,7 @@ fun AssertEd25519Vector(t: ^testing.Test, seedHex: String, expectedPubHex: Strin
 					// Signing with 64-byte expanded privateKey must produce identical signature
 					match Ed25519Sign(kp.privateKey, msg) {
 						.Ok(sig2) => t.Equal(BytesToHex(sig2), expectedSigHex)
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 					// Tampered signature must fail
 					t.Assert(!Ed25519Verify(kp.publicKey, msg, FlipBit(sig, 0, 1 as U8)))
@@ -594,10 +594,10 @@ fun AssertEd25519Vector(t: ^testing.Test, seedHex: String, expectedPubHex: Strin
 					let badMsg = if msg.Len() > 0 { FlipBit(msg, 0, 1 as U8) } else { [0 as U8] }
 					t.Assert(!Ed25519Verify(kp.publicKey, badMsg, sig))
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -667,10 +667,10 @@ fun TestEd25519Rfc8032VectorsAndStrictChecks(t: ^testing.Test) {
 					t.Assert(Ed25519Verify(kp.publicKey, msg, sig))
 					t.Assert(!Ed25519Verify(kp.publicKey, StringToBytes("tampered"), sig))
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -722,7 +722,7 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 			kp.Zeroize()
 			t.Assert(X25519IsAllZero(kp.privateKey))
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Ed25519KeyPairFromSeed(RepeatByte(0x42 as U8, 32)) {
 		.Ok(kp) => {
@@ -730,7 +730,7 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 			t.Assert(X25519IsAllZero(kp.seed))
 			t.Assert(X25519IsAllZero(kp.privateKey))
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// CR-4: Random-nonce AEAD helpers + wrong nonce length errors
@@ -744,20 +744,20 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 				t.Assert(!ConstantTimeEqual(s1, s2))
 				match AesGcmOpenRandom(key32, s1, aad) {
 					.Ok(o1) => t.Equal(BytesToString(o1), "random-nonce authenticated payload")
-					.Err(e) => t.Fail(e)
+					.Err(e) => t.Fail(e.ToString())
 				}
 				match AesGcmOpenRandom(key32, s2, aad) {
 					.Ok(o2) => t.Equal(BytesToString(o2), "random-nonce authenticated payload")
-					.Err(e) => t.Fail(e)
+					.Err(e) => t.Fail(e.ToString())
 				}
 				match AesGcmOpenRandom(key32, ZeroBytes(27), aad) {
 					.Ok(_) => t.Fail("expected error on truncated AesGcmOpenRandom payload")
 					.Err(_) => {}
 				}
 			}
-			.Err(e) => t.Fail(e)
+			.Err(e) => t.Fail(e.ToString())
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	match ChaCha20Poly1305SealRandom(key32, pt, aad) {
@@ -766,16 +766,16 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 				t.Assert(!ConstantTimeEqual(s1, s2))
 				match ChaCha20Poly1305OpenRandom(key32, s1, aad) {
 					.Ok(o1) => t.Equal(BytesToString(o1), "random-nonce authenticated payload")
-					.Err(e) => t.Fail(e)
+					.Err(e) => t.Fail(e.ToString())
 				}
 				match ChaCha20Poly1305OpenRandom(key32, ZeroBytes(27), aad) {
 					.Ok(_) => t.Fail("expected error on truncated ChaCha20Poly1305OpenRandom payload")
 					.Err(_) => {}
 				}
 			}
-			.Err(e) => t.Fail(e)
+			.Err(e) => t.Fail(e.ToString())
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	match XChaCha20Poly1305SealRandom(key32, pt, aad) {
@@ -784,16 +784,16 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 				t.Assert(!ConstantTimeEqual(s1, s2))
 				match XChaCha20Poly1305OpenRandom(key32, s1, aad) {
 					.Ok(o1) => t.Equal(BytesToString(o1), "random-nonce authenticated payload")
-					.Err(e) => t.Fail(e)
+					.Err(e) => t.Fail(e.ToString())
 				}
 				match XChaCha20Poly1305OpenRandom(key32, ZeroBytes(39), aad) {
 					.Ok(_) => t.Fail("expected error on truncated XChaCha20Poly1305OpenRandom payload")
 					.Err(_) => {}
 				}
 			}
-			.Err(e) => t.Fail(e)
+			.Err(e) => t.Fail(e.ToString())
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Wrong nonce lengths for ChaCha20-Poly1305 and XChaCha20-Poly1305
@@ -832,7 +832,7 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 	let nonce12 = ZeroBytes(12)
 	match ChaCha20Xor(key32, 0xFFFFFFFF as U32, nonce12, ZeroBytes(64)) {
 		.Ok(out) => t.Equal(out.Len(), 64)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match ChaCha20Xor(key32, 0xFFFFFFFF as U32, nonce12, ZeroBytes(65)) {
 		.Ok(_) => t.Fail("expected ChaCha20Xor counter overflow error at 0xFFFFFFFF + 2 blocks")
@@ -841,7 +841,7 @@ fun TestSecurityHardeningP0Regressions(t: ^testing.Test) {
 	// AES-GCM length check helper (NIST SP 800-38D 2^32 - 2 block limit)
 	match CheckAesGcmLengths(AES_GCM_MAX_PLAINTEXT_LEN, 0) {
 		.Ok(_) => {}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match CheckAesGcmLengths(AES_GCM_MAX_PLAINTEXT_LEN + 1, 0) {
 		.Ok(_) => t.Fail("expected AES-GCM error for plaintext > (2^32 - 2) * 16")
@@ -919,7 +919,7 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 	t.Equal(BytesToHex(HkdfSha512Extract(salt1, ikm1)), "665799823737ded04a88e47e54a5890bb2c3d247c7a4254a8e61350723590a26c36238127d8661b88cf80ef802d57e2f7cebcf1e00e083848be19929c61b4237")
 	match HkdfSha256Expand(ZeroBytes(32), empty, 0) {
 		.Ok(okm) => t.Equal(okm.Len(), 0)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match HkdfSha256Expand(ZeroBytes(32), empty, -1) {
 		.Ok(_) => t.Fail("expected error for negative HKDF-SHA256 length")
@@ -927,7 +927,7 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 	}
 	match HkdfSha512Expand(ZeroBytes(64), empty, 0) {
 		.Ok(okm) => t.Equal(okm.Len(), 0)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match HkdfSha512Expand(ZeroBytes(64), empty, -1) {
 		.Ok(_) => t.Fail("expected error for negative HKDF-SHA512 length")
@@ -938,7 +938,7 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 	let pw = StringToBytes("pw")
 	match Pbkdf2HmacSha256(pw, salt1, 1, 0) {
 		.Ok(dk) => t.Equal(dk.Len(), 0)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(pw, salt1, 1, -5) {
 		.Ok(_) => t.Fail("expected error for negative PBKDF2 keyLen")
@@ -949,7 +949,7 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 	let polyKey = MustHex(t, "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
 	match Poly1305Mac(polyKey, empty) {
 		.Ok(tag) => t.Equal(BytesToHex(tag), "0103808afb0db2fd4abff6af4149f51b")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Poly1305Mac(ZeroBytes(31), empty) {
 		.Ok(_) => t.Fail("expected error for 31-byte Poly1305 key")
@@ -968,10 +968,10 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 					let dec = ZeroBytes(16)
 					match c.DecryptBlockInto(dec, 0, dst, 0) {
 						.Ok(_) => t.Equal(BytesToHex(dec), BytesToHex(aesPt))
-						.Err(e) => t.Fail(e)
+						.Err(e) => t.Fail(e.ToString())
 					}
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 			match c.EncryptBlock(ZeroBytes(15)) {
 				.Ok(_) => t.Fail("expected error on 15-byte AES block")
@@ -986,14 +986,14 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 				.Err(_) => {}
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match AesCtrXor(aesKey, ZeroBytes(16), StringToBytes("hello")) {
 		.Ok(ct) => match AesCtrXor(aesKey, ZeroBytes(16), ct) {
 			.Ok(pt) => t.Equal(BytesToString(pt), "hello")
-			.Err(e) => t.Fail(e)
+			.Err(e) => t.Fail(e.ToString())
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match AesCtrCrypt(aesKey, ZeroBytes(15), empty) {
 		.Ok(_) => t.Fail("expected error on 15-byte AES-CTR IV")
@@ -1008,10 +1008,10 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 			t.Equal(sealed.Len(), 16)
 			match AesGcmOpen(aesKey, nonce8, sealed, aad) {
 				.Ok(opened) => t.Equal(opened.Len(), 0)
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// ChaCha20Block, HChaCha20, X25519, Ed25519 invalid parameter error paths
@@ -1067,19 +1067,19 @@ fun TestExtendedVectorsAndErrorPaths(t: ^testing.Test) {
 			match kp.Sign(StringToBytes("strict-ok")) {
 				.Ok(sig) => match Ed25519VerifyStrict(kp.PublicKey(), StringToBytes("strict-ok"), sig) {
 					.Ok(_) => {}
-					.Err(e) => t.Fail(e)
+					.Err(e) => t.Fail(e.ToString())
 				}
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match X25519GenerateKey() {
 		.Ok(kp) => {
 			t.Equal(kp.PublicKey().Len(), 32)
 			t.Equal(kp.PrivateKey().Len(), 32)
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -1159,11 +1159,11 @@ fun TestHmacSha384AndHkdfSha384Vectors(t: ^testing.Test) {
 	t.Equal(BytesToHex(prk1), "704b39990779ce1dc548052c7dc39f303570dd13fb39f7acc564680bef80e8dec70ee9a7e1f3e293ef68eceb072a5ade")
 	match HkdfSha384Expand(prk1, info1, 42) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "9b5097a86038b805309076a44b3a9f38063e25b516dcbf369f394cfab43685f748b6457763e4f0204fc5")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match HkdfSha384(ikm1, salt1, info1, 42) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "9b5097a86038b805309076a44b3a9f38063e25b516dcbf369f394cfab43685f748b6457763e4f0204fc5")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	let ikm2 = RangeBytes(0x00, 0x50)
@@ -1173,7 +1173,7 @@ fun TestHmacSha384AndHkdfSha384Vectors(t: ^testing.Test) {
 	t.Equal(BytesToHex(prk2), "b319f6831dff9314efb643baa29263b30e4a8d779fe31e9c901efd7de737c85b62e676d4dc87b0895c6a7dc97b52cebb")
 	match HkdfSha384Expand(prk2, info2, 82) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "484ca052b8cc724fd1c4ec64d57b4e818c7e25a8e0f4569ed72a6a05fe0649eebf69f8d5c832856bf4e4fbc17967d54975324a94987f7f41835817d8994fdbd6f4c09c5500dca24a56222fea53d8967a8b2e")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	let empty: List[U8] = []
@@ -1181,7 +1181,7 @@ fun TestHmacSha384AndHkdfSha384Vectors(t: ^testing.Test) {
 	t.Equal(BytesToHex(prk3), "10e40cf072a4c5626e43dd22c1cf727d4bb140975c9ad0cbc8e45b40068f8f0ba57cdb598af9dfa6963a96899af047e5")
 	match HkdfSha384(ikm1, empty, empty, 42) {
 		.Ok(okm) => t.Equal(BytesToHex(okm), "c8c96e710f89b0d7990bca68bcdec8cf854062e54c73a7abc743fade9b242daacc1cea5670415b52849c")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// HKDF-SHA384 length and PRK bounds
@@ -1199,7 +1199,7 @@ fun TestHmacSha384AndHkdfSha384Vectors(t: ^testing.Test) {
 	}
 	match HkdfSha384Expand(prk1, empty, 0) {
 		.Ok(okm) => t.Equal(okm.Len(), 0)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -1211,7 +1211,7 @@ fun TestAesGcmCipherReusableStateAndBounds(t: ^testing.Test) {
 	let cipher = match AesGcmCipher.New(key) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1226,14 +1226,14 @@ fun TestAesGcmCipherReusableStateAndBounds(t: ^testing.Test) {
 	let sealed0 = match cipher.Seal(nonce0, pt1, aad0) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
 	let sealed1 = match cipher.Seal(nonce1, pt2, aad1) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1241,21 +1241,21 @@ fun TestAesGcmCipherReusableStateAndBounds(t: ^testing.Test) {
 	// Must match one-shot AesGcmSeal exactly
 	match AesGcmSeal(key, nonce0, pt1, aad0) {
 		.Ok(oneShot) => t.Equal(BytesToHex(sealed0), BytesToHex(oneShot))
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match AesGcmSeal(key, nonce1, pt2, aad1) {
 		.Ok(oneShot) => t.Equal(BytesToHex(sealed1), BytesToHex(oneShot))
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Reusing the same context decrypts both records and rejects cross-nonce/AAD reuse
 	match cipher.Open(nonce0, sealed0, aad0) {
 		.Ok(opened) => t.Equal(BytesToString(opened), "record zero payload")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match cipher.Open(nonce1, sealed1, aad1) {
 		.Ok(opened) => t.Equal(BytesToString(opened), "record one payload with different length!")
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match cipher.Open(nonce1, sealed0, aad0) {
 		.Ok(_) => t.Fail("expected AesGcmCipher auth failure on wrong record nonce")
@@ -1273,10 +1273,10 @@ fun TestAesGcmCipherReusableStateAndBounds(t: ^testing.Test) {
 			t.Equal(sealed.Len(), 16)
 			match cipher.Open(nonce0, sealed, empty) {
 				.Ok(opened) => t.Equal(opened.Len(), 0)
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Bounds and parameter validation
@@ -1368,55 +1368,55 @@ fun TestHmacWrapperParityAndErrorContracts(t: ^testing.Test) {
 	let empty: List[U8] = []
 	match HkdfSha256Expand(ZeroBytes(31), empty, 32) {
 		.Ok(_) => t.Fail("expected HKDF-SHA256 short-PRK error")
-		.Err(e) => t.Equal(e, "hkdf-sha256: prk must be at least 32 bytes")
+		.Err(e) => t.Equal(e.message, "hkdf-sha256: prk must be at least 32 bytes")
 	}
 	match HkdfSha256Expand(ZeroBytes(32), empty, -1) {
 		.Ok(_) => t.Fail("expected HKDF-SHA256 negative-length error")
-		.Err(e) => t.Equal(e, "hkdf-sha256: invalid output length")
+		.Err(e) => t.Equal(e.message, "hkdf-sha256: invalid output length")
 	}
 	match HkdfSha256Expand(ZeroBytes(32), empty, 255 * 32 + 1) {
 		.Ok(_) => t.Fail("expected HKDF-SHA256 max-length error")
-		.Err(e) => t.Equal(e, "hkdf-sha256: invalid output length")
+		.Err(e) => t.Equal(e.message, "hkdf-sha256: invalid output length")
 	}
 	match HkdfSha384Expand(ZeroBytes(47), empty, 48) {
 		.Ok(_) => t.Fail("expected HKDF-SHA384 short-PRK error")
-		.Err(e) => t.Equal(e, "hkdf-sha384: prk must be at least 48 bytes")
+		.Err(e) => t.Equal(e.message, "hkdf-sha384: prk must be at least 48 bytes")
 	}
 	match HkdfSha384Expand(ZeroBytes(48), empty, 255 * 48 + 1) {
 		.Ok(_) => t.Fail("expected HKDF-SHA384 max-length error")
-		.Err(e) => t.Equal(e, "hkdf-sha384: invalid output length")
+		.Err(e) => t.Equal(e.message, "hkdf-sha384: invalid output length")
 	}
 	match HkdfSha512Expand(ZeroBytes(63), empty, 64) {
 		.Ok(_) => t.Fail("expected HKDF-SHA512 short-PRK error")
-		.Err(e) => t.Equal(e, "hkdf-sha512: prk must be at least 64 bytes")
+		.Err(e) => t.Equal(e.message, "hkdf-sha512: prk must be at least 64 bytes")
 	}
 	match HkdfSha512Expand(ZeroBytes(64), empty, 255 * 64 + 1) {
 		.Ok(_) => t.Fail("expected HKDF-SHA512 max-length error")
-		.Err(e) => t.Equal(e, "hkdf-sha512: invalid output length")
+		.Err(e) => t.Equal(e.message, "hkdf-sha512: invalid output length")
 	}
 
 	// Preserved PBKDF2 error strings
 	match Pbkdf2HmacSha256(StringToBytes("pw"), empty, 0, 32) {
 		.Ok(_) => t.Fail("expected PBKDF2 iterations error")
-		.Err(e) => t.Equal(e, "pbkdf2: iterations must be >= 1")
+		.Err(e) => t.Equal(e.message, "pbkdf2: iterations must be >= 1")
 	}
 	match Pbkdf2HmacSha256(StringToBytes("pw"), empty, 1, -1) {
 		.Ok(_) => t.Fail("expected PBKDF2 negative keyLen error")
-		.Err(e) => t.Equal(e, "pbkdf2: keyLen must be >= 0")
+		.Err(e) => t.Equal(e.message, "pbkdf2: keyLen must be >= 0")
 	}
 	match Pbkdf2HmacSha256(StringToBytes("pw"), empty, 1, PBKDF2_SHA256_MAX_KEY_LEN + 1) {
 		.Ok(_) => t.Fail("expected PBKDF2 keyLen limit error")
-		.Err(e) => t.Equal(e, "pbkdf2: keyLen exceeds RFC 8018 limit (2^32 - 1) * 32")
+		.Err(e) => t.Equal(e.message, "pbkdf2: keyLen exceeds RFC 8018 limit (2^32 - 1) * 32")
 	}
 
 	// Preserved hex helper error strings and ConstantTimeEqual/Zeroize behavior
 	match HexToBytes("abc") {
 		.Ok(_) => t.Fail("expected odd-length hex error")
-		.Err(e) => t.Equal(e, "crypto: odd-length hex string")
+		.Err(e) => t.Equal(e.message, "crypto: odd-length hex string")
 	}
 	match HexToBytes("zz") {
 		.Ok(_) => t.Fail("expected invalid hex error")
-		.Err(e) => t.Equal(e, "crypto: invalid hex character")
+		.Err(e) => t.Equal(e.message, "crypto: invalid hex character")
 	}
 	let secret = RangeBytes(1, 33)
 	Zeroize(secret)
@@ -1484,14 +1484,14 @@ fun TestPublicGhashTableVectorsAndIncremental(t: ^testing.Test) {
 	let cipher = match AesCipher.New(key) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
 	let hBytes = match cipher.EncryptBlock(ZeroBytes(16)) {
 		.Ok(b) => b
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1514,7 +1514,7 @@ fun TestPublicGhashTableVectorsAndIncremental(t: ^testing.Test) {
 	let ej0 = match cipher.EncryptBlock(j0) {
 		.Ok(b) => b
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1614,23 +1614,23 @@ fun TestOptimizedKernelEmptyBoundaryMatrix(t: ^testing.Test) {
 	t.Equal(BytesToHex(HmacSha384Bytes(empty, empty)), BytesToHex(HmacSha384(empty, empty)))
 	match HkdfSha256(empty, empty, empty, 0) {
 		.Ok(okm) => t.Equal(okm.Len(), 0)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match HkdfSha384(empty, empty, empty, 48) {
 		.Ok(okm) => t.Equal(okm.Len(), 48)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match HkdfSha512(empty, empty, empty, 64) {
 		.Ok(okm) => t.Equal(okm.Len(), 64)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(empty, empty, 1, 32) {
 		.Ok(dk) => t.Equal(dk.Len(), 32)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match Pbkdf2HmacSha256(empty, empty, 1, 64) {
 		.Ok(dk) => t.Equal(dk.Len(), 64)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 
 	// Empty plaintext/AAD AEAD round-trips and exact tag sizing
@@ -1639,35 +1639,35 @@ fun TestOptimizedKernelEmptyBoundaryMatrix(t: ^testing.Test) {
 			t.Equal(sealed.Len(), 16)
 			match AesGcmOpen(key32, nonce12, sealed, empty) {
 				.Ok(plain) => t.Equal(plain.Len(), 0)
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match ChaCha20Poly1305Seal(key32, nonce12, empty, empty) {
 		.Ok(sealed) => {
 			t.Equal(sealed.Len(), 16)
 			match ChaCha20Poly1305Open(key32, nonce12, sealed, empty) {
 				.Ok(plain) => t.Equal(plain.Len(), 0)
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	match XChaCha20Poly1305Seal(key32, nonce24, empty, empty) {
 		.Ok(sealed) => {
 			t.Equal(sealed.Len(), 16)
 			match XChaCha20Poly1305Open(key32, nonce24, sealed, empty) {
 				.Ok(plain) => t.Equal(plain.Len(), 0)
-				.Err(e) => t.Fail(e)
+				.Err(e) => t.Fail(e.ToString())
 			}
 		}
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 	let iv16 = RepeatByte(0x44 as U8, 16)
 	match AesCtrCrypt(key32, iv16, empty) {
 		.Ok(ct) => t.Equal(ct.Len(), 0)
-		.Err(e) => t.Fail(e)
+		.Err(e) => t.Fail(e.ToString())
 	}
 }
 
@@ -1682,7 +1682,7 @@ fun TestOptimizedKernelTamperAndTruncationAdversarial(t: ^testing.Test) {
 	let cipher = match AesGcmCipher.New(key32) {
 		.Ok(c) => c
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1691,7 +1691,7 @@ fun TestOptimizedKernelTamperAndTruncationAdversarial(t: ^testing.Test) {
 	let aead = match AesGcmSeal(key32, nonce12, pt, aad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1712,7 +1712,7 @@ fun TestOptimizedKernelTamperAndTruncationAdversarial(t: ^testing.Test) {
 	let caead = match ChaCha20Poly1305Seal(key32, nonce12, pt, aad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1732,7 +1732,7 @@ fun TestOptimizedKernelTamperAndTruncationAdversarial(t: ^testing.Test) {
 	let xaead = match XChaCha20Poly1305Seal(key32, nonce24, pt, aad) {
 		.Ok(v) => v
 		.Err(e) => {
-			t.Fail(e)
+			t.Fail(e.ToString())
 			return
 		}
 	}
@@ -1749,4 +1749,94 @@ fun TestOptimizedKernelTamperAndTruncationAdversarial(t: ^testing.Test) {
 	t.Assert(!ConstantTimeEqual(pt, SliceBytes(pt, 0, pt.Len() - 1)))
 	t.Assert(!ConstantTimeEqual(pt, FlipBit(pt, pt.Len() / 2, 0x02 as U8)))
 	t.Assert(ConstantTimeEqual(empty, empty))
+}
+
+@Test
+fun TestCryptoErrorStructuredAndFastAesGcmBoundaries(t: ^testing.Test) {
+	// CryptoErrorKind / CryptoError Eq & ToString
+	let e1 = CryptoError.New(.InvalidKeyLength, "bad key")
+	let e2 = CryptoError.New(.InvalidKeyLength, "bad key")
+	let e3 = CryptoError.New(.AuthFailed, "bad key")
+	t.Assert(e1 == e2)
+	t.Assert(!(e1 == e3))
+	t.Assert(e1.kind == .InvalidKeyLength)
+	t.Assert(!(e1.kind == .AuthFailed))
+	t.Equal(e1.ToString(), "invalid_key_length: bad key")
+	t.Equal(e3.ToString(), "auth_failed: bad key")
+
+	// Structured kind checks on public APIs
+	let empty: List[U8] = []
+	match AesGcmSeal(ZeroBytes(15), ZeroBytes(12), empty, empty) {
+		.Ok(_) => t.Fail("expected InvalidKeyLength")
+		.Err(e) => t.Assert(e.kind == .InvalidKeyLength)
+	}
+	match AesGcmSeal(ZeroBytes(16), empty, empty, empty) {
+		.Ok(_) => t.Fail("expected InvalidNonceLength")
+		.Err(e) => t.Assert(e.kind == .InvalidNonceLength)
+	}
+	match AesGcmOpen(ZeroBytes(16), ZeroBytes(12), ZeroBytes(8), empty) {
+		.Ok(_) => t.Fail("expected InvalidFormat")
+		.Err(e) => t.Assert(e.kind == .InvalidFormat)
+	}
+	let validSealed = match AesGcmSeal(ZeroBytes(32), ZeroBytes(12), StringToBytes("hello"), StringToBytes("aad")) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	match AesGcmOpen(ZeroBytes(32), ZeroBytes(12), FlipBit(validSealed, 0, 1 as U8), StringToBytes("aad")) {
+		.Ok(_) => t.Fail("expected AuthFailed")
+		.Err(e) => t.Assert(e.kind == .AuthFailed)
+	}
+	match HexToBytes("z") {
+		.Ok(_) => t.Fail("expected InvalidFormat")
+		.Err(e) => t.Assert(e.kind == .InvalidFormat)
+	}
+
+	// FastAesGcm boundary sizes across AES-128 and AES-256 (0, 1, 15, 16, 17, 31, 32, 33, 1024)
+	let keySizes: List[I64] = [16, 32]
+	let msgLens: List[I64] = [0, 1, 15, 16, 17, 31, 32, 33, 1024]
+	let nonce12 = RangeBytes(10, 22)
+	let aad = RangeBytes(1, 20)
+	for kl in keySizes {
+		let key = RangeBytes(0, kl)
+		let cipher = match AesGcmCipher.New(key) {
+			.Ok(c) => c
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		for ml in msgLens {
+			let msg = RangeBytes(0, ml)
+			let ct1 = match AesGcmSeal(key, nonce12, msg, aad) {
+				.Ok(v) => v
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			let ct2 = match cipher.Seal(nonce12, msg, aad) {
+				.Ok(v) => v
+				.Err(e) => {
+					t.Fail(e.ToString())
+					return
+				}
+			}
+			t.Equal(BytesToHex(ct1), BytesToHex(ct2))
+			match AesGcmOpen(key, nonce12, ct1, aad) {
+				.Ok(pt) => t.Equal(BytesToHex(pt), BytesToHex(msg))
+				.Err(e) => t.Fail(e.ToString())
+			}
+			match cipher.Open(nonce12, ct2, aad) {
+				.Ok(pt) => t.Equal(BytesToHex(pt), BytesToHex(msg))
+				.Err(e) => t.Fail(e.ToString())
+			}
+			match AesGcmOpenChecked(key, nonce12, FlipBit(ct1, ct1.Len() - 1, 1 as U8), aad) {
+				.Ok(_) => t.Fail("expected auth failure on flipped tag")
+				.Err(e) => t.Assert(e.kind == .AuthFailed)
+			}
+		}
+	}
 }
