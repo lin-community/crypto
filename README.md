@@ -1,3 +1,5 @@
+> [!WARNING] **Deprecated** — This package has been retired and is no longer maintained. Please migrate to the official standard library modules **`std.crypto`** and **`std.hash`** shipped with Lin.
+
 # crypto
 
 Pure-Lin modern cryptography primitives library implementing **AES-GCM**, **ChaCha20-Poly1305**, **XChaCha20-Poly1305**, **X25519**, **Ed25519**, **SHA-256/384/512**, **HMAC**, **HKDF**, and **PBKDF2** with zero FFI (`[pure]`). Hot cryptographic kernels use hardware-accelerated reflected GHASH AES-GCM (`FastAesGcm` over `core.cpu`), radix-2^51 `U128` Curve25519/Ed25519 arithmetic (`curve25519_fe.lin`, `ed25519_sign.lin`), and `@NoGC` stack kernels over `Slice[U8]` and static `.rodata` tables; the pure-Lin `lin-community/hmac` (`>=0.2.0`) package remains the implementation of the legacy `String` hash entry points.
