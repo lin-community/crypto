@@ -66,10 +66,10 @@ fun Fe51Sub(a: Fe51, b: Fe51) -> Fe51 {
 	let f3 = a.l3 + p1234 - b.l3
 	let f4 = a.l4 + p1234 - b.l4
 	let c0 = f0 >> 51u64
-	let c1 = f1 + c0 >> 51u64
-	let c2 = f2 + c1 >> 51u64
-	let c3 = f3 + c2 >> 51u64
-	let c4 = f4 + c3 >> 51u64
+	let c1 = (f1 + c0) >> 51u64
+	let c2 = (f2 + c1) >> 51u64
+	let c3 = (f3 + c2) >> 51u64
+	let c4 = (f4 + c3) >> 51u64
 	Fe51{
 		l0: (f0 & FE51_MASK) + c4 * 19u64
 		l1: f1 + c0 & FE51_MASK
@@ -84,11 +84,11 @@ fun Fe51Sub(a: Fe51, b: Fe51) -> Fe51 {
 fun Fe51CSelect(a: Fe51, b: Fe51, choice: U64) -> Fe51 {
 	let mask = 0u64 - (choice & 1u64)
 	Fe51{
-		l0: a.l0 ^ mask & (a.l0 ^ b.l0)
-		l1: a.l1 ^ mask & (a.l1 ^ b.l1)
-		l2: a.l2 ^ mask & (a.l2 ^ b.l2)
-		l3: a.l3 ^ mask & (a.l3 ^ b.l3)
-		l4: a.l4 ^ mask & (a.l4 ^ b.l4)
+		l0: a.l0 ^ (mask & (a.l0 ^ b.l0))
+		l1: a.l1 ^ (mask & (a.l1 ^ b.l1))
+		l2: a.l2 ^ (mask & (a.l2 ^ b.l2))
+		l3: a.l3 ^ (mask & (a.l3 ^ b.l3))
+		l4: a.l4 ^ (mask & (a.l4 ^ b.l4))
 	}
 }
 
@@ -148,19 +148,19 @@ fun Fe51Mul(a: Fe51, b: Fe51) -> Fe51 {
 	let t4 = a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0
 
 	var r0 = t0.Low() & FE51_MASK
-	var c = t0.Low() >> 51u64 | t0.High() << 13u64
+	var c = (t0.Low() >> 51u64) | (t0.High() << 13u64)
 	let s1 = t1 + c as U128
 	var r1 = s1.Low() & FE51_MASK
-	c = s1.Low() >> 51u64 | s1.High() << 13u64
+	c = (s1.Low() >> 51u64) | (s1.High() << 13u64)
 	let s2 = t2 + c as U128
 	var r2 = s2.Low() & FE51_MASK
-	c = s2.Low() >> 51u64 | s2.High() << 13u64
+	c = (s2.Low() >> 51u64) | (s2.High() << 13u64)
 	let s3 = t3 + c as U128
-	var r3 = s3.Low() & FE51_MASK
-	c = s3.Low() >> 51u64 | s3.High() << 13u64
+	let r3 = s3.Low() & FE51_MASK
+	c = (s3.Low() >> 51u64) | (s3.High() << 13u64)
 	let s4 = t4 + c as U128
 	let r4 = s4.Low() & FE51_MASK
-	c = s4.Low() >> 51u64 | s4.High() << 13u64
+	c = (s4.Low() >> 51u64) | (s4.High() << 13u64)
 
 	r0 += c * 19u64
 	r1 += r0 >> 51u64
@@ -198,19 +198,19 @@ fun Fe51Sq(a: Fe51) -> Fe51 {
 	let t4 = f0_2 * f4 + f1_2 * f3 + f2 * f2
 
 	var r0 = t0.Low() & FE51_MASK
-	var c = t0.Low() >> 51u64 | t0.High() << 13u64
+	var c = (t0.Low() >> 51u64) | (t0.High() << 13u64)
 	let s1 = t1 + c as U128
 	var r1 = s1.Low() & FE51_MASK
-	c = s1.Low() >> 51u64 | s1.High() << 13u64
+	c = (s1.Low() >> 51u64) | (s1.High() << 13u64)
 	let s2 = t2 + c as U128
 	var r2 = s2.Low() & FE51_MASK
-	c = s2.Low() >> 51u64 | s2.High() << 13u64
+	c = (s2.Low() >> 51u64) | (s2.High() << 13u64)
 	let s3 = t3 + c as U128
-	var r3 = s3.Low() & FE51_MASK
-	c = s3.Low() >> 51u64 | s3.High() << 13u64
+	let r3 = s3.Low() & FE51_MASK
+	c = (s3.Low() >> 51u64) | (s3.High() << 13u64)
 	let s4 = t4 + c as U128
 	let r4 = s4.Low() & FE51_MASK
-	c = s4.Low() >> 51u64 | s4.High() << 13u64
+	c = (s4.Low() >> 51u64) | (s4.High() << 13u64)
 
 	r0 += c * 19u64
 	r1 += r0 >> 51u64
@@ -247,19 +247,19 @@ fun Fe51MulA24(a: Fe51) -> Fe51 {
 	let t3 = a.l3 as U128 * a24
 	let t4 = a.l4 as U128 * a24
 	var r0 = t0.Low() & FE51_MASK
-	var c = t0.Low() >> 51u64 | t0.High() << 13u64
+	var c = (t0.Low() >> 51u64) | (t0.High() << 13u64)
 	let s1 = t1 + c as U128
 	var r1 = s1.Low() & FE51_MASK
-	c = s1.Low() >> 51u64 | s1.High() << 13u64
+	c = (s1.Low() >> 51u64) | (s1.High() << 13u64)
 	let s2 = t2 + c as U128
-	var r2 = s2.Low() & FE51_MASK
-	c = s2.Low() >> 51u64 | s2.High() << 13u64
+	let r2 = s2.Low() & FE51_MASK
+	c = (s2.Low() >> 51u64) | (s2.High() << 13u64)
 	let s3 = t3 + c as U128
-	var r3 = s3.Low() & FE51_MASK
-	c = s3.Low() >> 51u64 | s3.High() << 13u64
+	let r3 = s3.Low() & FE51_MASK
+	c = (s3.Low() >> 51u64) | (s3.High() << 13u64)
 	let s4 = t4 + c as U128
 	let r4 = s4.Low() & FE51_MASK
-	c = s4.Low() >> 51u64 | s4.High() << 13u64
+	c = (s4.Low() >> 51u64) | (s4.High() << 13u64)
 	r0 += c * 19u64
 	r1 += r0 >> 51u64
 	r0 &= FE51_MASK
@@ -293,11 +293,11 @@ fun Fe51Reduce(a: Fe51) -> Fe51 {
 	h1 += h0 >> 51u64
 	h0 &= FE51_MASK
 
-	var q = h0 + 19u64 >> 51u64
-	q = h1 + q >> 51u64
-	q = h2 + q >> 51u64
-	q = h3 + q >> 51u64
-	q = h4 + q >> 51u64
+	var q = (h0 + 19u64) >> 51u64
+	q = (h1 + q) >> 51u64
+	q = (h2 + q) >> 51u64
+	q = (h3 + q) >> 51u64
+	q = (h4 + q) >> 51u64
 
 	h0 += 19u64 * q
 	h1 += h0 >> 51u64
@@ -321,18 +321,18 @@ fun Fe51Reduce(a: Fe51) -> Fe51 {
 @NoGC
 fun Fe51ToBytes(a: Fe51) -> Array[U8, 32] {
 	let r = Fe51Reduce(a)
-	let w0 = r.l0 | r.l1 << 51u64
-	let w1 = r.l1 >> 13u64 | r.l2 << 38u64
-	let w2 = r.l2 >> 26u64 | r.l3 << 25u64
-	let w3 = r.l3 >> 39u64 | r.l4 << 12u64
+	let w0 = r.l0 | (r.l1 << 51u64)
+	let w1 = (r.l1 >> 13u64) | (r.l2 << 38u64)
+	let w2 = (r.l2 >> 26u64) | (r.l3 << 25u64)
+	let w3 = (r.l3 >> 39u64) | (r.l4 << 12u64)
 	var out: Array[U8, 32] = Array.Zero()
 	var i: I64 = 0
 	for i < 8 {
 		let sh = (i * 8) as U64
-		out[i] = (w0 >> sh & 0xFFu64) as U8
-		out[8 + i] = (w1 >> sh & 0xFFu64) as U8
-		out[16 + i] = (w2 >> sh & 0xFFu64) as U8
-		out[24 + i] = (w3 >> sh & 0xFFu64) as U8
+		out[i] = ((w0 >> sh) & 0xFFu64) as U8
+		out[8 + i] = ((w1 >> sh) & 0xFFu64) as U8
+		out[16 + i] = ((w2 >> sh) & 0xFFu64) as U8
+		out[24 + i] = ((w3 >> sh) & 0xFFu64) as U8
 		i += 1
 	}
 	out
@@ -388,7 +388,7 @@ pub fun X25519BaseFe51(scalar: Slice[U8]) -> Array[U8, 32] {
 
 	var pos: I64 = 254
 	for pos >= 0 {
-		let kt = (e[pos >> 3] >> (pos & 7) as U8 & 1u8) as U64
+		let kt = ((e[pos >> 3] >> ((pos & 7) as U8)) & 1u8) as U64
 		swap ^= kt
 		let sx = Fe51CSwap(x2, x3, swap)
 		x2 = sx.a

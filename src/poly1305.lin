@@ -3,6 +3,7 @@
 
 import core.bits
 import core.mem
+import std.crypto as scrypto
 
 struct Poly1305State {
 	r0: U64
@@ -30,24 +31,21 @@ fun Poly1305New(key32: Slice[U8]) -> Poly1305State {
 		rc[i] = key32[i]
 		i += 1
 	}
-	rc[3] = rc[3] & 15 as U8
-	rc[7] = rc[7] & 15 as U8
-	rc[11] = rc[11] & 15 as U8
-	rc[15] = rc[15] & 15 as U8
-	rc[4] = rc[4] & 252 as U8
-	rc[8] = rc[8] & 252 as U8
-	rc[12] = rc[12] & 252 as U8
+	rc[3] = rc[3] & (15 as U8)
+	rc[7] = rc[7] & (15 as U8)
+	rc[11] = rc[11] & (15 as U8)
+	rc[15] = rc[15] & (15 as U8)
+	rc[4] = rc[4] & (252 as U8)
+	rc[8] = rc[8] & (252 as U8)
+	rc[12] = rc[12] & (252 as U8)
 
 	let mask26: U64 = 0x3ffffff as U64
-	let r0 = (rc[0] as U64 | rc[1] as U64 << 8 | rc[2] as U64 << 16 | rc[3] as U64 << 24) & mask26
-	let r1 = (rc[3] as U64 | rc[4] as U64 << 8 | rc[5] as U64 << 16 | rc[6] as U64 << 24) >> 2 & mask26
-	let r2 = (rc[6] as U64 | rc[7] as U64 << 8 | rc[8] as U64 << 16 | rc[9] as U64 << 24) >> 4 & mask26
-	let r3 = (rc[9] as U64 | rc[10] as U64 << 8 | rc[11] as U64 << 16 | rc[12] as U64 << 24) >> 6 & mask26
-	let r4 = (rc[12] as U64 | rc[13] as U64 << 8 | rc[14] as U64 << 16 | rc[15] as U64 << 24) >> 8 & mask26
-	// SAFETY: `rc` is a 16-byte local stack array valid for the duration of this call.
-	unsafe {
-		mem.Zero(rc.AsPtr(), 16)
-	}
+	let r0 = ((rc[0] as U64) | ((rc[1] as U64) << 8) | ((rc[2] as U64) << 16) | ((rc[3] as U64) << 24)) & mask26
+	let r1 = (((rc[3] as U64) | ((rc[4] as U64) << 8) | ((rc[5] as U64) << 16) | ((rc[6] as U64) << 24)) >> 2) & mask26
+	let r2 = (((rc[6] as U64) | ((rc[7] as U64) << 8) | ((rc[8] as U64) << 16) | ((rc[9] as U64) << 24)) >> 4) & mask26
+	let r3 = (((rc[9] as U64) | ((rc[10] as U64) << 8) | ((rc[11] as U64) << 16) | ((rc[12] as U64) << 24)) >> 6) & mask26
+	let r4 = (((rc[12] as U64) | ((rc[13] as U64) << 8) | ((rc[14] as U64) << 16) | ((rc[15] as U64) << 24)) >> 8) & mask26
+	scrypto.Zeroize(rc.AsSlice())
 	Poly1305State{
 		r0: r0
 		r1: r1
@@ -105,16 +103,21 @@ def Poly1305State {
 	@NoGC
 	fun AbsorbFull(var self, msg: Slice[U8], off: I64) {
 		let mask26: U64 = 0x3ffffff as U64
-		let b0 = msg[off] as U64 | msg[off + 1] as U64 << 8 | msg[off + 2] as U64 << 16 | msg[off + 3] as U64 << 24
-		let b1 = msg[off + 3] as U64 | msg[off + 4] as U64 << 8 | msg[off + 5] as U64 << 16 | msg[off + 6] as U64 << 24
-		let b2 = msg[off + 6] as U64 | msg[off + 7] as U64 << 8 | msg[off + 8] as U64 << 16 | msg[off + 9] as U64 << 24
-		let b3 = msg[off + 9] as U64 | msg[off + 10] as U64 << 8 | msg[off + 11] as U64 << 16 | msg[off + 12] as U64 << 24
-		let b4 = msg[off + 12] as U64 | msg[off + 13] as U64 << 8 | msg[off + 14] as U64 << 16 | msg[off + 15] as U64 << 24
+		let b0 = (msg[off] as U64) | ((msg[off + 1] as U64) << 8) | ((msg[off + 2] as U64) << 16) |
+			((msg[off + 3] as U64) << 24)
+		let b1 = (msg[off + 3] as U64) | ((msg[off + 4] as U64) << 8) | ((msg[off + 5] as U64) << 16) |
+			((msg[off + 6] as U64) << 24)
+		let b2 = (msg[off + 6] as U64) | ((msg[off + 7] as U64) << 8) | ((msg[off + 8] as U64) << 16) |
+			((msg[off + 9] as U64) << 24)
+		let b3 = (msg[off + 9] as U64) | ((msg[off + 10] as U64) << 8) | ((msg[off + 11] as U64) << 16) |
+			((msg[off + 12] as U64) << 24)
+		let b4 = (msg[off + 12] as U64) | ((msg[off + 13] as U64) << 8) |
+			((msg[off + 14] as U64) << 16) | ((msg[off + 15] as U64) << 24)
 		self.h0 = self.h0 + (b0 & mask26)
-		self.h1 = self.h1 + (b1 >> 2 & mask26)
-		self.h2 = self.h2 + (b2 >> 4 & mask26)
-		self.h3 = self.h3 + (b3 >> 6 & mask26)
-		self.h4 = self.h4 + (b4 >> 8 | 1 as U64 << 24)
+		self.h1 = self.h1 + ((b1 >> 2) & mask26)
+		self.h2 = self.h2 + ((b2 >> 4) & mask26)
+		self.h3 = self.h3 + ((b3 >> 6) & mask26)
+		self.h4 = self.h4 + ((b4 >> 8) | ((1 as U64) << 24))
 		self.MultiplyReduce()
 	}
 
@@ -129,16 +132,16 @@ def Poly1305State {
 		}
 		blk[take] = 1 as U8
 		let mask26: U64 = 0x3ffffff as U64
-		let b0 = blk[0] as U64 | blk[1] as U64 << 8 | blk[2] as U64 << 16 | blk[3] as U64 << 24
-		let b1 = blk[3] as U64 | blk[4] as U64 << 8 | blk[5] as U64 << 16 | blk[6] as U64 << 24
-		let b2 = blk[6] as U64 | blk[7] as U64 << 8 | blk[8] as U64 << 16 | blk[9] as U64 << 24
-		let b3 = blk[9] as U64 | blk[10] as U64 << 8 | blk[11] as U64 << 16 | blk[12] as U64 << 24
-		let b4 = blk[12] as U64 | blk[13] as U64 << 8 | blk[14] as U64 << 16 | blk[15] as U64 << 24
+		let b0 = (blk[0] as U64) | ((blk[1] as U64) << 8) | ((blk[2] as U64) << 16) | ((blk[3] as U64) << 24)
+		let b1 = (blk[3] as U64) | ((blk[4] as U64) << 8) | ((blk[5] as U64) << 16) | ((blk[6] as U64) << 24)
+		let b2 = (blk[6] as U64) | ((blk[7] as U64) << 8) | ((blk[8] as U64) << 16) | ((blk[9] as U64) << 24)
+		let b3 = (blk[9] as U64) | ((blk[10] as U64) << 8) | ((blk[11] as U64) << 16) | ((blk[12] as U64) << 24)
+		let b4 = (blk[12] as U64) | ((blk[13] as U64) << 8) | ((blk[14] as U64) << 16) | ((blk[15] as U64) << 24)
 		self.h0 = self.h0 + (b0 & mask26)
-		self.h1 = self.h1 + (b1 >> 2 & mask26)
-		self.h2 = self.h2 + (b2 >> 4 & mask26)
-		self.h3 = self.h3 + (b3 >> 6 & mask26)
-		self.h4 = self.h4 + (b4 >> 8 | blk[16] as U64 << 24)
+		self.h1 = self.h1 + ((b1 >> 2) & mask26)
+		self.h2 = self.h2 + ((b2 >> 4) & mask26)
+		self.h3 = self.h3 + ((b3 >> 6) & mask26)
+		self.h4 = self.h4 + ((b4 >> 8) | ((blk[16] as U64) << 24))
 		self.MultiplyReduce()
 	}
 
@@ -181,22 +184,22 @@ def Poly1305State {
 		var g3 = h3 + c
 		c = g3 >> 26
 		g3 = g3 & mask26
-		let g4 = h4 + c - (1 as U64 << 26)
+		let g4 = h4 + c - ((1 as U64) << 26)
 
 		let mask = (g4 >> 63) - 1 as U64
-		let invMask = mask ^ 0xFFFFFFFFFFFFFFFF as U64
-		h0 = h0 & invMask | g0 & mask
-		h1 = h1 & invMask | g1 & mask
-		h2 = h2 & invMask | g2 & mask
-		h3 = h3 & invMask | g3 & mask
-		h4 = h4 & invMask | g4 & mask
+		let invMask = mask ^ (0xFFFFFFFFFFFFFFFF as U64)
+		h0 = (h0 & invMask) | (g0 & mask)
+		h1 = (h1 & invMask) | (g1 & mask)
+		h2 = (h2 & invMask) | (g2 & mask)
+		h3 = (h3 & invMask) | (g3 & mask)
+		h4 = (h4 & invMask) | (g4 & mask)
 
 		// Pack h into 128-bit little-endian words and add s = key32[16..32] mod 2^128
 		let mask32: U64 = 0xFFFFFFFF as U64
-		let f0 = (h0 | h1 << 26) & mask32
-		let f1 = (h1 >> 6 | h2 << 20) & mask32
-		let f2 = (h2 >> 12 | h3 << 14) & mask32
-		let f3 = (h3 >> 18 | h4 << 8) & mask32
+		let f0 = (h0 | (h1 << 26)) & mask32
+		let f1 = ((h1 >> 6) | (h2 << 20)) & mask32
+		let f2 = ((h2 >> 12) | (h3 << 14)) & mask32
+		let f3 = ((h3 >> 18) | (h4 << 8)) & mask32
 
 		let t0 = f0 + ReadLeU32(key32, 16) as U64
 		let t1 = f1 + ReadLeU32(key32, 20) as U64 + (t0 >> 32)
@@ -204,7 +207,7 @@ def Poly1305State {
 		let t3 = f3 + ReadLeU32(key32, 28) as U64 + (t2 >> 32)
 
 		// SAFETY: `out` is a 16-byte stack array and all 16 bytes are written by the four 4-byte writes below.
-		var out: Array[U8, 16] = unsafe { mem.Uninit[Array[U8, 16]]() }
+		let out: Array[U8, 16] = unsafe { mem.Uninit[Array[U8, 16]]() }
 		// SAFETY: offsets 0, 4, 8, 12 write strictly within the 16-byte stack array `out`.
 		unsafe {
 			let op = out.AsPtr()
@@ -214,6 +217,24 @@ def Poly1305State {
 			bits.WriteU32LE(op, 12, (t3 & mask32) as U32)
 		}
 		out
+	}
+
+	@NoGC
+	fun Zeroize(var self) {
+		VolatileZeroU64(var self.r0)
+		VolatileZeroU64(var self.r1)
+		VolatileZeroU64(var self.r2)
+		VolatileZeroU64(var self.r3)
+		VolatileZeroU64(var self.r4)
+		VolatileZeroU64(var self.s1)
+		VolatileZeroU64(var self.s2)
+		VolatileZeroU64(var self.s3)
+		VolatileZeroU64(var self.s4)
+		VolatileZeroU64(var self.h0)
+		VolatileZeroU64(var self.h1)
+		VolatileZeroU64(var self.h2)
+		VolatileZeroU64(var self.h3)
+		VolatileZeroU64(var self.h4)
 	}
 }
 
@@ -229,7 +250,9 @@ fun Poly1305MacArr(key32: Slice[U8], msg: Slice[U8]) -> Array[U8, 16] {
 	if off < n {
 		st.AbsorbPartial(msg, off, n - off)
 	}
-	st.Finish(key32)
+	let tag = st.Finish(key32)
+	st.Zeroize()
+	tag
 }
 
 /// Computes the 16-byte RFC 8439 Poly1305 one-time authenticator for `msg` under 32-byte `key32`.

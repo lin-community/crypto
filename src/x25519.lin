@@ -36,7 +36,7 @@ pub fun X25519(scalar: List[U8], uCoord: List[U8]) -> List[U8] ! CryptoError {
 	if uCoord.Len() != 32 {
 		return .Err(CryptoError.New(.InvalidInput, "x25519: u-coordinate must be 32 bytes"))
 	}
-	var sArr = CopyToArray32(scalar.AsSlice())
+	let sArr = CopyToArray32(scalar.AsSlice())
 	let uArr = CopyToArray32(uCoord.AsSlice())
 	let res = scrypto.X25519(sArr, uArr)
 	scrypto.Zeroize(sArr.AsSlice())
@@ -69,7 +69,7 @@ pub fun X25519SharedSecret(scalar: List[U8], peerPublic: List[U8]) -> List[U8] !
 	if peerPublic.Len() != 32 {
 		return .Err(CryptoError.New(.InvalidInput, "x25519: u-coordinate must be 32 bytes"))
 	}
-	var sArr = CopyToArray32(scalar.AsSlice())
+	let sArr = CopyToArray32(scalar.AsSlice())
 	let pArr = CopyToArray32(peerPublic.AsSlice())
 	let res = scrypto.X25519(sArr, pArr)
 	scrypto.Zeroize(sArr.AsSlice())

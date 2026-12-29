@@ -20,28 +20,28 @@ fun BenchPayload(n: I64) -> List[U8] {
 fun BenchSha256_1KB(b: ^testing.Bench) {
 	let data = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(Sha256(data)) })
+	b.Iter { => b.Keep(Sha256(data)) }
 }
 
 @Bench
 fun BenchSha256_64KB(b: ^testing.Bench) {
 	let data = BenchPayload(65536)
 	b.SetBytes(65536)
-	b.Iter(() => { b.Keep(Sha256(data)) })
+	b.Iter { => b.Keep(Sha256(data)) }
 }
 
 @Bench
 fun BenchSha384_64KB(b: ^testing.Bench) {
 	let data = BenchPayload(65536)
 	b.SetBytes(65536)
-	b.Iter(() => { b.Keep(Sha384(data)) })
+	b.Iter { => b.Keep(Sha384(data)) }
 }
 
 @Bench
 fun BenchSha512_64KB(b: ^testing.Bench) {
 	let data = BenchPayload(65536)
 	b.SetBytes(65536)
-	b.Iter(() => { b.Keep(Sha512(data)) })
+	b.Iter { => b.Keep(Sha512(data)) }
 }
 
 @Bench
@@ -49,7 +49,7 @@ fun BenchHmacSha256_1KB(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let data = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(HmacSha256(key, data)) })
+	b.Iter { => b.Keep(HmacSha256(key, data)) }
 }
 
 @Bench
@@ -57,7 +57,7 @@ fun BenchHmacSha384_1KB(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let data = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(HmacSha384(key, data)) })
+	b.Iter { => b.Keep(HmacSha384(key, data)) }
 }
 
 @Bench
@@ -65,7 +65,7 @@ fun BenchHmacSha512_1KB(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let data = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(HmacSha512(key, data)) })
+	b.Iter { => b.Keep(HmacSha512(key, data)) }
 }
 
 @Bench
@@ -73,12 +73,12 @@ fun BenchHkdfSha256_32B(b: ^testing.Bench) {
 	let ikm = BenchPayload(32)
 	let salt = BenchPayload(16)
 	let info = BenchPayload(16)
-	b.Iter(() => {
+	b.Iter { =>
 		match HkdfSha256(ikm, salt, info, 32) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
@@ -86,24 +86,24 @@ fun BenchHkdfSha512_64B(b: ^testing.Bench) {
 	let ikm = BenchPayload(32)
 	let salt = BenchPayload(16)
 	let info = BenchPayload(16)
-	b.Iter(() => {
+	b.Iter { =>
 		match HkdfSha512(ikm, salt, info, 64) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
 fun BenchPbkdf2Sha256_1000Iter(b: ^testing.Bench) {
 	let pw = BenchPayload(16)
 	let salt = BenchPayload(16)
-	b.Iter(() => {
+	b.Iter { =>
 		match Pbkdf2HmacSha256(pw, salt, 1000, 32) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 // ============================================================================
@@ -119,13 +119,13 @@ fun BenchAesEncryptBlock(b: ^testing.Bench) {
 		.Ok(c) => c
 		.Err(e) => panic ("crypto bench: AesCipher.New failed: " + e.ToString())
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		match cipher.EncryptBlockInto(dst, 0, block, 0) {
 			.Ok(_) => {}
 			.Err(_) => {}
 		}
 		b.Keep(dst)
-	})
+	}
 }
 
 @Bench
@@ -134,12 +134,12 @@ fun BenchAesCtrCrypt_1KB(b: ^testing.Bench) {
 	let iv = BenchPayload(16)
 	let data = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => {
+	b.Iter { =>
 		match AesCtrCrypt(key, iv, data) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
@@ -155,7 +155,7 @@ fun BenchGhashTable_1KB(b: ^testing.Bench) {
 		.Err(e) => panic ("crypto bench: EncryptBlock failed: " + e.ToString())
 	}
 	let table = GfTableFromH(h)
-	b.Iter(() => { b.Keep(GhashTable(table, data, data)) })
+	b.Iter { => b.Keep(GhashTable(table, data, data)) }
 }
 
 @Bench
@@ -165,7 +165,7 @@ fun BenchAes256GcmSeal_1KB(b: ^testing.Bench) {
 	let pt = BenchPayload(1024)
 	let aad = BenchPayload(16)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(AesGcmSeal(key, nonce, pt, aad)) })
+	b.Iter { => b.Keep(AesGcmSeal(key, nonce, pt, aad)) }
 }
 
 @Bench
@@ -179,7 +179,7 @@ fun BenchAesGcmOpen_1KB(b: ^testing.Bench) {
 		.Err(e) => panic ("crypto bench: AesGcmSeal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(AesGcmOpen(key, nonce, sealed, aad)) })
+	b.Iter { => b.Keep(AesGcmOpen(key, nonce, sealed, aad)) }
 }
 
 @Bench
@@ -193,7 +193,7 @@ fun BenchAesGcmCipherSeal_1KB(b: ^testing.Bench) {
 		.Err(e) => panic ("crypto bench: AesGcmCipher.New failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(cipher.Seal(nonce, pt, aad)) })
+	b.Iter { => b.Keep(cipher.Seal(nonce, pt, aad)) }
 }
 
 @Bench
@@ -211,7 +211,7 @@ fun BenchAesGcmCipherOpen_1KB(b: ^testing.Bench) {
 		.Err(e) => panic ("crypto bench: AesGcmCipher.Seal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(cipher.Open(nonce, sealed, aad)) })
+	b.Iter { => b.Keep(cipher.Open(nonce, sealed, aad)) }
 }
 
 @Bench
@@ -220,7 +220,7 @@ fun BenchAesGcmSealRandom_1KB(b: ^testing.Bench) {
 	let pt = BenchPayload(1024)
 	let aad = BenchPayload(16)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(AesGcmSealRandom(key, pt, aad)) })
+	b.Iter { => b.Keep(AesGcmSealRandom(key, pt, aad)) }
 }
 
 // ============================================================================
@@ -231,12 +231,12 @@ fun BenchAesGcmSealRandom_1KB(b: ^testing.Bench) {
 fun BenchChaCha20Block(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let nonce = BenchPayload(12)
-	b.Iter(() => {
+	b.Iter { =>
 		match ChaCha20Block(key, 7 as U32, nonce) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
@@ -245,12 +245,12 @@ fun BenchChaCha20Xor_1KB(b: ^testing.Bench) {
 	let nonce = BenchPayload(12)
 	let data = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => {
+	b.Iter { =>
 		match ChaCha20Xor(key, 1 as U32, nonce, data) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
@@ -258,24 +258,24 @@ fun BenchPoly1305Mac_1KB(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let msg = BenchPayload(1024)
 	b.SetBytes(1024)
-	b.Iter(() => {
+	b.Iter { =>
 		match Poly1305Mac(key, msg) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
 fun BenchHChaCha20(b: ^testing.Bench) {
 	let key = BenchPayload(32)
 	let nonce16 = BenchPayload(16)
-	b.Iter(() => {
+	b.Iter { =>
 		match HChaCha20(key, nonce16) {
 			.Ok(out) => b.Keep(out)
 			.Err(_) => b.Keep(0 as U64)
 		}
-	})
+	}
 }
 
 @Bench
@@ -285,7 +285,7 @@ fun BenchChaCha20Poly1305Seal_1KB(b: ^testing.Bench) {
 	let pt = BenchPayload(1024)
 	let aad = BenchPayload(16)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(ChaCha20Poly1305Seal(key, nonce, pt, aad)) })
+	b.Iter { => b.Keep(ChaCha20Poly1305Seal(key, nonce, pt, aad)) }
 }
 
 @Bench
@@ -299,7 +299,7 @@ fun BenchChaCha20Poly1305Open_1KB(b: ^testing.Bench) {
 		.Err(e) => panic ("crypto bench: ChaCha20Poly1305Seal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(ChaCha20Poly1305Open(key, nonce, sealed, aad)) })
+	b.Iter { => b.Keep(ChaCha20Poly1305Open(key, nonce, sealed, aad)) }
 }
 
 @Bench
@@ -309,7 +309,7 @@ fun BenchXChaCha20Poly1305Seal_1KB(b: ^testing.Bench) {
 	let pt = BenchPayload(1024)
 	let aad = BenchPayload(16)
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(XChaCha20Poly1305Seal(key, nonce, pt, aad)) })
+	b.Iter { => b.Keep(XChaCha20Poly1305Seal(key, nonce, pt, aad)) }
 }
 
 @Bench
@@ -323,7 +323,7 @@ fun BenchXChaCha20Poly1305Open_1KB(b: ^testing.Bench) {
 		.Err(e) => panic ("crypto bench: XChaCha20Poly1305Seal failed: " + e.ToString())
 	}
 	b.SetBytes(1024)
-	b.Iter(() => { b.Keep(XChaCha20Poly1305Open(key, nonce, sealed, aad)) })
+	b.Iter { => b.Keep(XChaCha20Poly1305Open(key, nonce, sealed, aad)) }
 }
 
 // ============================================================================
@@ -333,20 +333,20 @@ fun BenchXChaCha20Poly1305Open_1KB(b: ^testing.Bench) {
 @Bench
 fun BenchX25519Base(b: ^testing.Bench) {
 	let scalar = BenchPayload(32)
-	b.Iter(() => { b.Keep(X25519Base(scalar)) })
+	b.Iter { => b.Keep(X25519Base(scalar)) }
 }
 
 @Bench
 fun BenchEd25519KeyPairFromSeed(b: ^testing.Bench) {
 	let seed = BenchPayload(32)
-	b.Iter(() => { b.Keep(Ed25519KeyPairFromSeed(seed)) })
+	b.Iter { => b.Keep(Ed25519KeyPairFromSeed(seed)) }
 }
 
 @Bench
 fun BenchEd25519Sign(b: ^testing.Bench) {
 	let seed = BenchPayload(32)
 	let msg = BenchPayload(64)
-	b.Iter(() => { b.Keep(Ed25519Sign(seed, msg)) })
+	b.Iter { => b.Keep(Ed25519Sign(seed, msg)) }
 }
 
 @Bench
@@ -361,10 +361,10 @@ fun BenchEd25519Verify(b: ^testing.Bench) {
 		.Ok(v) => v
 		.Err(_) => return
 	}
-	b.Iter(() => { b.Keep(Ed25519Verify(kp.publicKey, msg, sig)) })
+	b.Iter { => b.Keep(Ed25519Verify(kp.publicKey, msg, sig)) }
 }
 
 @Bench
 fun BenchX25519GenerateKey(b: ^testing.Bench) {
-	b.Iter(() => { b.Keep(X25519GenerateKey()) })
+	b.Iter { => b.Keep(X25519GenerateKey()) }
 }

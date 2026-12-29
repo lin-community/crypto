@@ -68,11 +68,21 @@ def CryptoError: Eq, ToString {
 }
 
 /// Seals plaintext under AES-GCM returning a structured `CryptoError` on invalid parameters.
-pub fun AesGcmSealChecked(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun AesGcmSealChecked(
+	key: List[U8],
+	nonce: List[U8],
+	plaintext: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	AesGcmSeal(key, nonce, plaintext, aad)
 }
 
 /// Opens AES-GCM ciphertext returning a structured `CryptoError` (distinguishing auth failures).
-pub fun AesGcmOpenChecked(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun AesGcmOpenChecked(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	AesGcmOpen(key, nonce, ciphertextWithTag, aad)
 }

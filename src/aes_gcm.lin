@@ -16,8 +16,12 @@ fun Gf128FromSlice(buf: Slice[U8], off: I64) -> Gf128 {
 		// SAFETY: `fixed` pins `buf`; caller guarantees `off >= 0` and `off + 16 <= buf.Len()`.
 		unsafe {
 			let p = buf.AsPtr() + off
-			let hi = p[0] as U64 << 56 | p[1] as U64 << 48 | p[2] as U64 << 40 | p[3] as U64 << 32 | p[4] as U64 << 24 | p[5] as U64 << 16 | p[6] as U64 << 8 | p[7] as U64
-			let lo = p[8] as U64 << 56 | p[9] as U64 << 48 | p[10] as U64 << 40 | p[11] as U64 << 32 | p[12] as U64 << 24 | p[13] as U64 << 16 | p[14] as U64 << 8 | p[15] as U64
+			let hi = ((p[0] as U64) << 56) | ((p[1] as U64) << 48) | ((p[2] as U64) << 40) |
+				((p[3] as U64) << 32) | ((p[4] as U64) << 24) | ((p[5] as U64) << 16) |
+				((p[6] as U64) << 8) | (p[7] as U64)
+			let lo = ((p[8] as U64) << 56) | ((p[9] as U64) << 48) | ((p[10] as U64) << 40) |
+				((p[11] as U64) << 32) | ((p[12] as U64) << 24) | ((p[13] as U64) << 16) |
+				((p[14] as U64) << 8) | (p[15] as U64)
 			Gf128{ hi: hi; lo: lo }
 		}
 	}
@@ -30,15 +34,19 @@ pub fun Gf128FromBytes(buf: List[U8], off: I64) -> Gf128 {
 
 @NoGC
 fun Gf128FromState(st: AesBlockState) -> Gf128 {
-	let hi = st.b[0] as U64 << 56 | st.b[1] as U64 << 48 | st.b[2] as U64 << 40 | st.b[3] as U64 << 32 | st.b[4] as U64 << 24 | st.b[5] as U64 << 16 | st.b[6] as U64 << 8 | st.b[7] as U64
-	let lo = st.b[8] as U64 << 56 | st.b[9] as U64 << 48 | st.b[10] as U64 << 40 | st.b[11] as U64 << 32 | st.b[12] as U64 << 24 | st.b[13] as U64 << 16 | st.b[14] as U64 << 8 | st.b[15] as U64
+	let hi = ((st.b[0] as U64) << 56) | ((st.b[1] as U64) << 48) | ((st.b[2] as U64) << 40) |
+		((st.b[3] as U64) << 32) | ((st.b[4] as U64) << 24) | ((st.b[5] as U64) << 16) |
+		((st.b[6] as U64) << 8) | (st.b[7] as U64)
+	let lo = ((st.b[8] as U64) << 56) | ((st.b[9] as U64) << 48) | ((st.b[10] as U64) << 40) |
+		((st.b[11] as U64) << 32) | ((st.b[12] as U64) << 24) | ((st.b[13] as U64) << 16) |
+		((st.b[14] as U64) << 8) | (st.b[15] as U64)
 	Gf128{ hi: hi; lo: lo }
 }
 
 @NoGC
 fun Gf128ToArray(v: Gf128) -> Array[U8, 16] {
 	// SAFETY: all elements are written in the loop immediately below before returning.
-	var out: Array[U8, 16] = unsafe { mem.Uninit[Array[U8, 16]]() }
+	let out: Array[U8, 16] = unsafe { mem.Uninit[Array[U8, 16]]() }
 	unsafe {
 		let op = out.AsPtr()
 		bits.WriteU64BE(op, 0, v.hi)
@@ -63,15 +71,19 @@ pub fun Gf128Mul(x: Gf128, y: Gf128) -> Gf128 {
 
 	var i: I64 = 0
 	for i < 128 {
-		let bit = if i < 64 { x.hi >> (63 - i) as U64 & 1 as U64 } else { x.lo >> (127 - i) as U64 & 1 as U64 }
+		let bit = if i < 64 {
+			(x.hi >> ((63 - i) as U64)) & (1 as U64)
+		} else {
+			(x.lo >> ((127 - i) as U64)) & (1 as U64)
+		}
 		let mask = 0 as U64 - bit
-		zHi = zHi ^ vHi & mask
-		zLo = zLo ^ vLo & mask
+		zHi = zHi ^ (vHi & mask)
+		zLo = zLo ^ (vLo & mask)
 
-		let lsb = vLo & 1 as U64
+		let lsb = vLo & (1 as U64)
 		let rMask = 0 as U64 - lsb
-		vLo = vLo >> 1 | vHi << 63
-		vHi = vHi >> 1 ^ GCM_REDUCTION_POLY & rMask
+		vLo = (vLo >> 1) | (vHi << 63)
+		vHi = (vHi >> 1) ^ (GCM_REDUCTION_POLY & rMask)
 		i += 1
 	}
 	Gf128{ hi: zHi; lo: zLo }
@@ -84,22 +96,22 @@ pub struct GfTable {
 }
 
 fun Gf128Shift1(v: Gf128) -> Gf128 {
-	let lsb = v.lo & 1 as U64
+	let lsb = v.lo & (1 as U64)
 	let mask = 0 as U64 - lsb
 	Gf128{
-		hi: v.hi >> 1 ^ GCM_REDUCTION_POLY & mask
-		lo: v.lo >> 1 | v.hi << 63
+		hi: (v.hi >> 1) ^ (GCM_REDUCTION_POLY & mask)
+		lo: (v.lo >> 1) | (v.hi << 63)
 	}
 }
 
 fun Gf128Shift4(v: Gf128) -> Gf128 {
 	let lo = v.lo
-	let m0 = 0 as U64 - (lo & 1 as U64)
-	let m1 = 0 as U64 - (lo >> 1 & 1 as U64)
-	let m2 = 0 as U64 - (lo >> 2 & 1 as U64)
-	let m3 = 0 as U64 - (lo >> 3 & 1 as U64)
-	let redHi = GCM_RED4_BIT0 & m0 ^ GCM_RED4_BIT1 & m1 ^ GCM_RED4_BIT2 & m2 ^ GCM_RED4_BIT3 & m3
-	Gf128{ hi: v.hi >> 4 ^ redHi; lo: v.lo >> 4 | v.hi << 60 }
+	let m0 = 0 as U64 - (lo & (1 as U64))
+	let m1 = 0 as U64 - ((lo >> 1) & (1 as U64))
+	let m2 = 0 as U64 - ((lo >> 2) & (1 as U64))
+	let m3 = 0 as U64 - ((lo >> 3) & (1 as U64))
+	let redHi = (GCM_RED4_BIT0 & m0) ^ (GCM_RED4_BIT1 & m1) ^ (GCM_RED4_BIT2 & m2) ^ (GCM_RED4_BIT3 & m3)
+	Gf128{ hi: (v.hi >> 4) ^ redHi; lo: (v.lo >> 4) | (v.hi << 60) }
 }
 
 /// Builds the 16-entry Shoup 4-bit table for fixed multiplier `h`.
@@ -113,19 +125,19 @@ pub fun GfTableFromH(h: Gf128) -> GfTable {
 	for n < 16 {
 		var hi: U64 = 0 as U64
 		var lo: U64 = 0 as U64
-		if n & 8 != 0 {
+		if (n & 8) != 0 {
 			hi = hi ^ h.hi
 			lo = lo ^ h.lo
 		}
-		if n & 4 != 0 {
+		if (n & 4) != 0 {
 			hi = hi ^ s1.hi
 			lo = lo ^ s1.lo
 		}
-		if n & 2 != 0 {
+		if (n & 2) != 0 {
 			hi = hi ^ s2.hi
 			lo = lo ^ s2.lo
 		}
-		if n & 1 != 0 {
+		if (n & 1) != 0 {
 			hi = hi ^ s3.hi
 			lo = lo ^ s3.lo
 		}
@@ -141,7 +153,11 @@ pub fun Gf128MulTable(x: Gf128, t: GfTable) -> Gf128 {
 	var k: I64 = 31
 	for k >= 0 {
 		z = Gf128Shift4(z)
-		let nib = if k < 16 { x.hi >> (60 - 4 * k) as U64 & 0xF as U64 } else { x.lo >> (124 - 4 * k) as U64 & 0xF as U64 }
+		let nib = if k < 16 {
+			(x.hi >> ((60 - 4 * k) as U64)) & (0xF as U64)
+		} else {
+			(x.lo >> ((124 - 4 * k) as U64)) & (0xF as U64)
+		}
 		let idx = nib as I64
 		z.hi = z.hi ^ t.hi[idx]
 		z.lo = z.lo ^ t.lo[idx]
@@ -166,9 +182,9 @@ fun GhashUpdateTableData(yIn: Gf128, t: GfTable, data: Slice[U8]) -> Gf128 {
 		for off + i < n {
 			let b = data[off + i] as U64
 			if i < 8 {
-				hi = hi | b << (56 - i * 8) as U64
+				hi = hi | (b << ((56 - i * 8) as U64))
 			} else {
-				lo = lo | b << (120 - i * 8) as U64
+				lo = lo | (b << ((120 - i * 8) as U64))
 			}
 			i += 1
 		}
@@ -221,9 +237,9 @@ fun GhashUpdateBytesSlices(yIn: Gf128, h: Gf128, data: Slice[U8]) -> Gf128 {
 		for off + i < n {
 			let b = data[off + i] as U64
 			if i < 8 {
-				hi = hi | b << (56 - i * 8) as U64
+				hi = hi | (b << ((56 - i * 8) as U64))
 			} else {
-				lo = lo | b << (120 - i * 8) as U64
+				lo = lo | (b << ((120 - i * 8) as U64))
 			}
 			i += 1
 		}
@@ -239,10 +255,10 @@ fun Ghash(h: Gf128, aad: List[U8], ct: List[U8]) -> Gf128 {
 @NoGC
 fun GcmInc32Array(var ctr: Array[U8, 16]) {
 	let c = ReadBeU32(ctr.AsSlice(), 12) + 1 as U32
-	ctr[12] = (c >> 24 & 0xFF as U32) as U8
-	ctr[13] = (c >> 16 & 0xFF as U32) as U8
-	ctr[14] = (c >> 8 & 0xFF as U32) as U8
-	ctr[15] = (c & 0xFF as U32) as U8
+	ctr[12] = ((c >> 24) & (0xFF as U32)) as U8
+	ctr[13] = ((c >> 16) & (0xFF as U32)) as U8
+	ctr[14] = ((c >> 8) & (0xFF as U32)) as U8
+	ctr[15] = (c & (0xFF as U32)) as U8
 }
 
 fun GcmJ0Array(h: Gf128, nonce: Slice[U8]) -> Array[U8, 16] {
@@ -264,7 +280,9 @@ fun GcmJ0Array(h: Gf128, nonce: Slice[U8]) -> Array[U8, 16] {
 @NoGC
 fun GcmGctrInto(rk: Slice[U32], rounds: I64, icb: Array[U8, 16], data: Slice[U8], out: List[U8], outOff: I64) {
 	let n = data.Len()
-	if n == 0 { return }
+	if n == 0 {
+		return
+	}
 	var ctr = icb
 	var off: I64 = 0
 	fixed (out, data) {
@@ -319,10 +337,14 @@ def AesGcmCipher {
 	/// Initializes an AES-128-GCM (16-byte key), AES-192-GCM (24-byte key), or AES-256-GCM (32-byte key) context.
 	pub fun New(key: List[U8]) -> AesGcmCipher ! CryptoError {
 		let cipher = try AesCipher.New(key)
-		var zeroBlock: Array[U8, 16] = Array.Zero()
+		let zeroBlock: Array[U8, 16] = Array.Zero()
 		let hState = AesEncryptStateWith(cipher.rk.AsSlice(), cipher.rounds, zeroBlock.AsSlice(), 0)
 		let h = Gf128FromState(hState)
-		let fastGcm: ?FastAesGcm = if cipher.keySize == 16 || cipher.keySize == 32 { FastAesGcm.New(key.AsSlice()) } else { .None }
+		let fastGcm: ?FastAesGcm = if cipher.keySize == 16 || cipher.keySize == 32 {
+			FastAesGcm.New(key.AsSlice())
+		} else {
+			.None
+		}
 		let stdGcm: ?scrypto.AesGcm = if cipher.keySize == 16 {
 			match scrypto.AesGcm.New128(key.AsSlice()) {
 				.Ok(g) => .Some(g)
@@ -393,6 +415,7 @@ def AesGcmCipher {
 			out.Set(ptLen + i, sArr[i] ^ ej0.b[i])
 			i += 1
 		}
+		scrypto.Zeroize(ej0.b.AsSlice())
 		.Ok(out)
 	}
 
@@ -443,7 +466,10 @@ def AesGcmCipher {
 			expected[i] = sArr[i] ^ ej0.b[i]
 			i += 1
 		}
-		if !ConstantTimeEqualSlice(tag, expected.AsSlice()) {
+		scrypto.Zeroize(ej0.b.AsSlice())
+		let ok = ConstantTimeEqualSlice(tag, expected.AsSlice())
+		scrypto.Zeroize(expected.AsSlice())
+		if !ok {
 			return .Err(CryptoError.New(.AuthFailed, "aes-gcm: authentication tag verification failed"))
 		}
 		let out = List[U8].WithCapacity(ctLen)
@@ -467,6 +493,36 @@ def AesGcmCipher {
 	/// Verifies the 16-byte authentication tag in constant time and decrypts `ciphertextWithTag`.
 	pub fun Open(self, nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
 		self.OpenSlices(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
+	}
+
+	/// Volatile-zeros all expanded AES round keys, GHASH tables, and accelerated cipher states.
+	pub fun Zeroize(var self) {
+		self.cipher.Zeroize()
+		VolatileZeroU64(var self.h.hi)
+		VolatileZeroU64(var self.h.lo)
+		fixed (self) {
+			// SAFETY: `fixed` pins `self`; volatile writes prevent DCE of Shoup table clearing.
+			unsafe {
+				let hp = self.table.hi.AsPtr()
+				let lp = self.table.lo.AsPtr()
+				var i: I64 = 0
+				for i < 16 {
+					mem.VolatileWrite[U64](hp + i, 0u64)
+					mem.VolatileWrite[U64](lp + i, 0u64)
+					i += 1
+				}
+			}
+		}
+		if let .Some(fgVal) = self.fastGcm {
+			var fg = fgVal
+			fg.Zeroize()
+			self.fastGcm = .None
+		}
+		if let .Some(sgVal) = self.stdGcm {
+			var sg = sgVal
+			sg.Zeroize()
+			self.stdGcm = .None
+		}
 	}
 }
 
@@ -503,12 +559,19 @@ pub fun AesGcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: Lis
 			.Err(e) => .Err(MapStdAesGcmError(e))
 		}
 	}
-	let ctx = try AesGcmCipher.New(key)
-	ctx.SealSlices(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
+	var ctx = try AesGcmCipher.New(key)
+	let res = ctx.SealSlices(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
+	ctx.Zeroize()
+	res
 }
 
 /// Verifies the 16-byte authentication tag in constant time and decrypts AES-GCM `ciphertextWithTag`.
-pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun AesGcmOpen(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	if nonce.Len() == 0 {
 		return .Err(CryptoError.New(.InvalidNonceLength, "aes-gcm: nonce must not be empty"))
 	}
@@ -545,8 +608,10 @@ pub fun AesGcmOpen(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], 
 			.Err(e) => .Err(MapStdAesGcmError(e))
 		}
 	}
-	let ctx = try AesGcmCipher.New(key)
-	ctx.OpenSlices(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
+	var ctx = try AesGcmCipher.New(key)
+	let res = ctx.OpenSlices(nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
+	ctx.Zeroize()
+	res
 }
 
 /// Decrypts an AES-GCM payload produced by `AesGcmSealRandom` (`nonce(12) || ciphertext || tag(16)`).
@@ -588,6 +653,8 @@ pub fun AesGcmOpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad
 			.Err(e) => .Err(MapStdAesGcmError(e))
 		}
 	}
-	let ctx = try AesGcmCipher.New(key)
-	ctx.OpenSlices(nonce, ctWithTag, aad.AsSlice())
+	var ctx = try AesGcmCipher.New(key)
+	let res = ctx.OpenSlices(nonce, ctWithTag, aad.AsSlice())
+	ctx.Zeroize()
+	res
 }

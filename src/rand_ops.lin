@@ -1,37 +1,43 @@
 //! OS CSPRNG-backed key generation and random-nonce AEAD helpers.
 //!
-//! Gated to targets where `std.rand.RandomBytes` is available (Windows, Unix, WASI)
+//! Gated to targets where `std.rand.Bytes` is available (Windows, Unix, WASI)
 //! so the rest of `crypto` compiles cleanly for `js-none` and `wasm32-none`.
 
-@file:When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)
+@file:When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
 
 import std.rand
 
-/// Generates a fresh X25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
+/// Generates a fresh X25519 key pair using the OS CSPRNG (`std.rand.Bytes`).
 pub fun X25519GenerateKey() -> X25519KeyPair ! CryptoError {
-	let priv = match rand.RandomBytes(32) {
+	let priv = match rand.Bytes(32) {
 		.Ok(bs) => bs
 		.Err(_) => return .Err(CryptoError.New(.InvalidInput, "x25519: OS CSPRNG failed"))
 	}
-	let pubKey = try X25519Base(priv)
+	let pubKey = match X25519Base(priv) {
+		.Ok(pk) => pk
+		.Err(e) => {
+			Zeroize(priv)
+			return .Err(e)
+		}
+	}
 	.Ok(X25519KeyPair{ privateKey: priv; publicKey: pubKey })
 }
 
-/// Generates a fresh Ed25519 key pair using the OS CSPRNG (`std.rand.RandomBytes`).
+/// Generates a fresh Ed25519 key pair using the OS CSPRNG (`std.rand.Bytes`).
 pub fun Ed25519GenerateKey() -> Ed25519KeyPair ! CryptoError {
-	let seed = match rand.RandomBytes(32) {
+	let seed = match rand.Bytes(32) {
 		.Ok(bs) => bs
 		.Err(_) => return .Err(CryptoError.New(.InvalidInput, "ed25519: OS CSPRNG failed"))
 	}
-	let kp = try Ed25519KeyPairFromSeed(seed)
+	let res = Ed25519KeyPairFromSeed(seed)
 	Zeroize(seed)
-	.Ok(kp)
+	res
 }
 
 /// Encrypts and authenticates `plaintext` under AES-GCM using a fresh 12-byte OS CSPRNG nonce.
 /// Returns `nonce(12) || ciphertext || tag(16)` for decryption with `AesGcmOpenRandom`.
 pub fun AesGcmSealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
-	let nonce = match rand.RandomBytes(AES_GCM_NONCE_SIZE) {
+	let nonce = match rand.Bytes(AES_GCM_NONCE_SIZE) {
 		.Ok(bs) => bs
 		.Err(_) => return .Err(CryptoError.New(.InvalidInput, "aes-gcm: OS CSPRNG failed"))
 	}
@@ -42,7 +48,7 @@ pub fun AesGcmSealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> L
 /// Encrypts and authenticates `plaintext` under ChaCha20-Poly1305 using a fresh 12-byte OS CSPRNG nonce.
 /// Returns `nonce(12) || ciphertext || tag(16)` for decryption with `ChaCha20Poly1305OpenRandom`.
 pub fun ChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
-	let nonce = match rand.RandomBytes(CHACHA20_NONCE_SIZE) {
+	let nonce = match rand.Bytes(CHACHA20_NONCE_SIZE) {
 		.Ok(bs) => bs
 		.Err(_) => return .Err(CryptoError.New(.InvalidInput, "chacha20-poly1305: OS CSPRNG failed"))
 	}
@@ -53,7 +59,7 @@ pub fun ChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List
 /// Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 using a fresh 24-byte OS CSPRNG nonce.
 /// Returns `nonce(24) || ciphertext || tag(16)` for decryption with `XChaCha20Poly1305OpenRandom`.
 pub fun XChaCha20Poly1305SealRandom(key: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
-	let nonce = match rand.RandomBytes(XCHACHA20_NONCE_SIZE) {
+	let nonce = match rand.Bytes(XCHACHA20_NONCE_SIZE) {
 		.Ok(bs) => bs
 		.Err(_) => return .Err(CryptoError.New(.InvalidInput, "xchacha20-poly1305: OS CSPRNG failed"))
 	}

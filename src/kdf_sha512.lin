@@ -10,13 +10,13 @@ import std.crypto as scrypto
 @NoGC
 @Inline
 fun ShaRotr64(x: U64, n: U64) -> U64 {
-	x >> n | x << 64 as U64 - n
+	(x >> n) | (x << (64 as U64 - n))
 }
 
 @NoGC
 @Inline
 fun ShaRotr32(x: U32, n: U32) -> U32 {
-	x >> n | x << 32 as U32 - n
+	(x >> n) | (x << (32 as U32 - n))
 }
 
 struct Sha512CoreState {
@@ -39,8 +39,8 @@ fun Sha512CompressSlice(state: *U64, data: Slice[U8], baseOff: I64) {
 	for j < 80 {
 		let w15 = w[j - 15]
 		let w2 = w[j - 2]
-		let s0 = ShaRotr64(w15, 1 as U64) ^ ShaRotr64(w15, 8 as U64) ^ w15 >> 7
-		let s1 = ShaRotr64(w2, 19 as U64) ^ ShaRotr64(w2, 61 as U64) ^ w2 >> 6
+		let s0 = ShaRotr64(w15, 1 as U64) ^ ShaRotr64(w15, 8 as U64) ^ (w15 >> 7)
+		let s1 = ShaRotr64(w2, 19 as U64) ^ ShaRotr64(w2, 61 as U64) ^ (w2 >> 6)
 		w[j] = w[j - 16] + s0 + w[j - 7] + s1
 		j += 1
 	}
@@ -58,10 +58,10 @@ fun Sha512CompressSlice(state: *U64, data: Slice[U8], baseOff: I64) {
 		j = 0
 		for j < 80 {
 			let bigS1 = ShaRotr64(e, 14 as U64) ^ ShaRotr64(e, 18 as U64) ^ ShaRotr64(e, 41 as U64)
-			let ch = e & f ^ (e ^ 0xFFFFFFFFFFFFFFFF as U64) & g
+			let ch = (e & f) ^ ((e ^ (0xFFFFFFFFFFFFFFFF as U64)) & g)
 			let temp1 = hh + bigS1 + ch + kk[j] + w[j]
 			let bigS0 = ShaRotr64(a, 28 as U64) ^ ShaRotr64(a, 34 as U64) ^ ShaRotr64(a, 39 as U64)
-			let maj = a & b ^ a & c ^ b & c
+			let maj = (a & b) ^ (a & c) ^ (b & c)
 			let temp2 = bigS0 + maj
 			hh = g
 			g = f
@@ -90,16 +90,26 @@ def Sha512CoreState {
 		// SAFETY: `buf` is initialized before read via `bufLen` tracking; only `buf[0..bufLen]` is ever read.
 		let buf: Array[U8, 128] = unsafe { mem.Uninit[Array[U8, 128]]() }
 		var st = Sha512CoreState{
-			h: [0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64]
+			h: [
+				0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64, 0 as U64,
+			]
 			buf: buf
 			bufLen: 0
 			totalBytes: 0 as U64
 			is384: is384
 		}
 		if is384 {
-			st.h = [0xcbbb9d5dc1059ed8 as U64, 0x629a292a367cd507 as U64, 0x9159015a3070dd17 as U64, 0x152fecd8f70e5939 as U64, 0x67332667ffc00b31 as U64, 0x8eb44a8768581511 as U64, 0xdb0c2e0d64f98fa7 as U64, 0x47b5481dbefa4fa4 as U64]
+			st.h = [
+				0xcbbb9d5dc1059ed8 as U64, 0x629a292a367cd507 as U64, 0x9159015a3070dd17 as U64,
+				0x152fecd8f70e5939 as U64, 0x67332667ffc00b31 as U64, 0x8eb44a8768581511 as U64,
+				0xdb0c2e0d64f98fa7 as U64, 0x47b5481dbefa4fa4 as U64,
+			]
 		} else {
-			st.h = [0x6a09e667f3bcc908 as U64, 0xbb67ae8584caa73b as U64, 0x3c6ef372fe94f82b as U64, 0xa54ff53a5f1d36f1 as U64, 0x510e527fade682d1 as U64, 0x9b05688c2b3e6c1f as U64, 0x1f83d9abfb41bd6b as U64, 0x5be0cd19137e2179 as U64]
+			st.h = [
+				0x6a09e667f3bcc908 as U64, 0xbb67ae8584caa73b as U64, 0x3c6ef372fe94f82b as U64,
+				0xa54ff53a5f1d36f1 as U64, 0x510e527fade682d1 as U64, 0x9b05688c2b3e6c1f as U64,
+				0x1f83d9abfb41bd6b as U64, 0x5be0cd19137e2179 as U64,
+			]
 		}
 		st
 	}
@@ -107,7 +117,9 @@ def Sha512CoreState {
 	@NoGC
 	fun Update(var self, data: Slice[U8]) {
 		let n = data.Len()
-		if n == 0 { return }
+		if n == 0 {
+			return
+		}
 		self.totalBytes = self.totalBytes + n as U64
 		var off: I64 = 0
 		if self.bufLen > 0 {
@@ -121,7 +133,7 @@ def Sha512CoreState {
 			self.bufLen += take
 			off += take
 			if self.bufLen == 128 {
-				var stArr = self.h
+				let stArr = self.h
 				// SAFETY: `stArr` is an 8-word local `U64` array valid for `Sha512CompressSlice`.
 				unsafe {
 					let sp = stArr.AsPtr()
@@ -132,7 +144,7 @@ def Sha512CoreState {
 			}
 		}
 		if off + 128 <= n {
-			var stArr = self.h
+			let stArr = self.h
 			// SAFETY: `stArr` is an 8-word local `U64` array and loop checks `off + 128 <= n`.
 			unsafe {
 				let sp = stArr.AsPtr()
@@ -178,7 +190,7 @@ def Sha512CoreState {
 			bits.WriteU64BE(pad.AsPtr(), totalPadLen - 16, lenHi)
 			bits.WriteU64BE(pad.AsPtr(), totalPadLen - 8, lenLo)
 		}
-		var stArr = st.h
+		let stArr = st.h
 		// SAFETY: `stArr` is an 8-word local `U64` array and `pad` has length 256 (`totalPadLen` is 128 or 256).
 		unsafe {
 			let sp = stArr.AsPtr()
@@ -189,7 +201,7 @@ def Sha512CoreState {
 		}
 		st.h = stArr
 		// SAFETY: all elements are written in the loop immediately below before returning.
-		var out: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
+		let out: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
 		// SAFETY: `i * 8` spans 0..56, writing strictly within the 64-byte stack array `out`.
 		unsafe {
 			let op = out.AsPtr()
@@ -200,6 +212,24 @@ def Sha512CoreState {
 			}
 		}
 		out
+	}
+
+	@NoGC
+	fun Zeroize(var self) {
+		scrypto.Zeroize(self.buf.AsSlice())
+		fixed (self) {
+			// SAFETY: `fixed` pins `self`; `self.h` is an 8-word inline `U64` array valid for volatile clearing.
+			unsafe {
+				let hp = self.h.AsPtr()
+				var i: I64 = 0
+				for i < 8 {
+					mem.VolatileWrite[U64](hp + i, 0u64)
+					i += 1
+				}
+			}
+		}
+		self.bufLen = 0
+		self.totalBytes = 0 as U64
 	}
 }
 
@@ -237,6 +267,14 @@ struct HmacSha256Key {
 	outer: Sha256CoreState
 }
 
+def HmacSha256Key {
+	@NoGC
+	fun Zeroize(var self) {
+		self.inner.Zeroize()
+		self.outer.Zeroize()
+	}
+}
+
 @NoGC
 fun HmacSha256KeyNew(key: Slice[U8]) -> HmacSha256Key {
 	var kPrime: Array[U8, 64] = Array.Zero()
@@ -247,6 +285,7 @@ fun HmacSha256KeyNew(key: Slice[U8]) -> HmacSha256Key {
 			kPrime[i] = hashed[i]
 			i += 1
 		}
+		scrypto.Zeroize(hashed.AsSlice())
 	} else {
 		var i: I64 = 0
 		for i < key.Len() {
@@ -268,12 +307,9 @@ fun HmacSha256KeyNew(key: Slice[U8]) -> HmacSha256Key {
 	inner.Update(ipad.AsSlice())
 	var outer = Sha256CoreState.New()
 	outer.Update(opad.AsSlice())
-	// SAFETY: `kPrime`, `ipad`, and `opad` are 64-byte local stack arrays valid for the duration of this call.
-	unsafe {
-		mem.Zero(kPrime.AsPtr(), 64)
-		mem.Zero(ipad.AsPtr(), 64)
-		mem.Zero(opad.AsPtr(), 64)
-	}
+	scrypto.Zeroize(kPrime.AsSlice())
+	scrypto.Zeroize(ipad.AsSlice())
+	scrypto.Zeroize(opad.AsSlice())
 	HmacSha256Key{ inner: inner; outer: outer }
 }
 
@@ -283,9 +319,13 @@ fun HmacSha256Mac(base: HmacSha256Key, msg: Slice[U8]) -> Array[U8, 32] {
 	var inner = base.inner
 	inner.Update(msg)
 	let digest = inner.Finish()
+	inner.Zeroize()
 	var outer = base.outer
 	outer.Update(digest.AsSlice())
-	outer.Finish()
+	scrypto.Zeroize(digest.AsSlice())
+	let tag = outer.Finish()
+	outer.Zeroize()
+	tag
 }
 
 /// HMAC-SHA256 over `salt || blockBe32` (PBKDF2 first block step).
@@ -295,15 +335,27 @@ fun HmacSha256MacSaltBlock(base: HmacSha256Key, salt: Slice[U8], blockBe: Array[
 	inner.Update(salt)
 	inner.Update(blockBe.AsSlice())
 	let digest = inner.Finish()
+	inner.Zeroize()
 	var outer = base.outer
 	outer.Update(digest.AsSlice())
-	outer.Finish()
+	scrypto.Zeroize(digest.AsSlice())
+	let tag = outer.Finish()
+	outer.Zeroize()
+	tag
 }
 
 struct HmacSha512Key {
 	inner: Sha512CoreState
 	outer: Sha512CoreState
 	digestLen: I64
+}
+
+def HmacSha512Key {
+	@NoGC
+	fun Zeroize(var self) {
+		self.inner.Zeroize()
+		self.outer.Zeroize()
+	}
 }
 
 @NoGC
@@ -314,11 +366,13 @@ fun HmacSha512KeyNew(key: Slice[U8], is384: Bool) -> HmacSha512Key {
 		var hs = Sha512CoreState.New(is384)
 		hs.Update(key)
 		let hashed = hs.Finish()
+		hs.Zeroize()
 		var i: I64 = 0
 		for i < digestLen {
 			kPrime[i] = hashed[i]
 			i += 1
 		}
+		scrypto.Zeroize(hashed.AsSlice())
 	} else {
 		var i: I64 = 0
 		for i < key.Len() {
@@ -340,12 +394,9 @@ fun HmacSha512KeyNew(key: Slice[U8], is384: Bool) -> HmacSha512Key {
 	inner.Update(ipad.AsSlice())
 	var outer = Sha512CoreState.New(is384)
 	outer.Update(opad.AsSlice())
-	// SAFETY: `kPrime`, `ipad`, and `opad` are 128-byte local stack arrays valid for the duration of this call.
-	unsafe {
-		mem.Zero(kPrime.AsPtr(), 128)
-		mem.Zero(ipad.AsPtr(), 128)
-		mem.Zero(opad.AsPtr(), 128)
-	}
+	scrypto.Zeroize(kPrime.AsSlice())
+	scrypto.Zeroize(ipad.AsSlice())
+	scrypto.Zeroize(opad.AsSlice())
 	HmacSha512Key{ inner: inner; outer: outer; digestLen: digestLen }
 }
 
@@ -354,9 +405,13 @@ fun HmacSha512Mac(base: HmacSha512Key, msg: Slice[U8]) -> Array[U8, 64] {
 	var inner = base.inner
 	inner.Update(msg)
 	let digest = inner.Finish()
+	inner.Zeroize()
 	var outer = base.outer
 	outer.Update(digest.AsSlice()[0..base.digestLen])
-	outer.Finish()
+	scrypto.Zeroize(digest.AsSlice())
+	let tag = outer.Finish()
+	outer.Zeroize()
+	tag
 }
 
 @NoGC
@@ -366,12 +421,16 @@ fun HmacSha512MacParts(base: HmacSha512Key, prev: Slice[U8], info: Slice[U8], co
 		inner.Update(prev)
 	}
 	inner.Update(info)
-	var cb: Array[U8, 1] = [counter]
+	let cb: Array[U8, 1] = [counter]
 	inner.Update(cb.AsSlice())
 	let digest = inner.Finish()
+	inner.Zeroize()
 	var outer = base.outer
 	outer.Update(digest.AsSlice()[0..base.digestLen])
-	outer.Finish()
+	scrypto.Zeroize(digest.AsSlice())
+	let tag = outer.Finish()
+	outer.Zeroize()
+	tag
 }
 
 // ============================================================================

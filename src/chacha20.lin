@@ -23,7 +23,7 @@ const POLY1305_TAG_SIZE: I64 = 16
 @NoGC
 @Inline
 fun Rotl32(x: U32, n: U32) -> U32 {
-	x << n | x >> 32 as U32 - n
+	(x << n) | (x >> (32 as U32 - n))
 }
 
 struct ChaChaState {
@@ -72,10 +72,16 @@ def ChaChaState {
 
 	@NoGC
 	fun Zeroize(var self) {
-		var i: I64 = 0
-		for i < 16 {
-			self.w[i] = 0 as U32
-			i += 1
+		fixed (self) {
+			// SAFETY: `fixed` pins `self`; `self.w` is a 16-word inline `U32` array valid for volatile clearing.
+			unsafe {
+				let wp = self.w.AsPtr()
+				var i: I64 = 0
+				for i < 16 {
+					mem.VolatileWrite[U32](wp + i, 0u32)
+					i += 1
+				}
+			}
 		}
 	}
 }
@@ -83,7 +89,12 @@ def ChaChaState {
 @NoGC
 @Inline
 fun ChaChaInit(key: Slice[U8], counter: U32, nonce: Slice[U8]) -> Array[U32, 16] {
-	[CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0), ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16), ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), counter, ReadLeU32(nonce, 0), ReadLeU32(nonce, 4), ReadLeU32(nonce, 8)]
+	[
+		CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0),
+		ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16),
+		ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), counter, ReadLeU32(nonce, 0),
+		ReadLeU32(nonce, 4), ReadLeU32(nonce, 8),
+	]
 }
 
 @NoGC
@@ -93,7 +104,7 @@ fun ChaChaBlockArr(key: Slice[U8], counter: U32, nonce: Slice[U8]) -> Array[U8, 
 	working.Core20()
 
 	// SAFETY: `out` is a 64-byte stack array and all 16 `U32` words (64 bytes) are written in the loop below.
-	var out: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
+	let out: Array[U8, 64] = unsafe { mem.Uninit[Array[U8, 64]]() }
 	// SAFETY: `i * 4` spans 0..60, writing strictly within the 64-byte stack array `out`.
 	unsafe {
 		let op = out.AsPtr()
@@ -101,6 +112,12 @@ fun ChaChaBlockArr(key: Slice[U8], counter: U32, nonce: Slice[U8]) -> Array[U8, 
 		for i < 16 {
 			bits.WriteU32LE(op, i * 4, working.w[i] + initArr[i])
 			i += 1
+		}
+		let ip = initArr.AsPtr()
+		var zi: I64 = 0
+		for zi < 16 {
+			mem.VolatileWrite[U32](ip + zi, 0u32)
+			zi += 1
 		}
 	}
 	working.Zeroize()
@@ -122,7 +139,9 @@ pub fun ChaCha20Block(key: List[U8], counter: U32, nonce: List[U8]) -> List[U8] 
 @NoGC
 fun ChaCha20XorInto(key: Slice[U8], counter: U32, nonce: Slice[U8], data: Slice[U8], out: List[U8], outOff: I64) {
 	let n = data.Len()
-	if n == 0 { return }
+	if n == 0 {
+		return
+	}
 	var ctr = counter
 	var off: I64 = 0
 	fixed (out, key, nonce, data) {
@@ -137,6 +156,7 @@ fun ChaCha20XorInto(key: Slice[U8], counter: U32, nonce: Slice[U8], data: Slice[
 					op[outOff + off + i] = data[off + i] ^ ks[i]
 					i += 1
 				}
+				scrypto.Zeroize(ks.AsSlice())
 				off += 64
 				if off < n {
 					ctr = ctr + 1 as U32
@@ -175,11 +195,16 @@ pub fun ChaCha20Xor(key: List[U8], counter: U32, nonce: List[U8], data: List[U8]
 @NoGC
 fun HChaCha20Arr(key: Slice[U8], nonce16: Slice[U8]) -> Array[U8, 32] {
 	var st = ChaChaState{
-		w: [CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0), ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16), ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), ReadLeU32(nonce16, 0), ReadLeU32(nonce16, 4), ReadLeU32(nonce16, 8), ReadLeU32(nonce16, 12)]
+		w: [
+			CHACHA_CONST_0, CHACHA_CONST_1, CHACHA_CONST_2, CHACHA_CONST_3, ReadLeU32(key, 0),
+			ReadLeU32(key, 4), ReadLeU32(key, 8), ReadLeU32(key, 12), ReadLeU32(key, 16),
+			ReadLeU32(key, 20), ReadLeU32(key, 24), ReadLeU32(key, 28), ReadLeU32(nonce16, 0),
+			ReadLeU32(nonce16, 4), ReadLeU32(nonce16, 8), ReadLeU32(nonce16, 12),
+		]
 	}
 	st.Core20()
 	// SAFETY: `out` is a 32-byte stack array and all 32 bytes are written by the eight 4-byte writes below.
-	var out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
+	let out: Array[U8, 32] = unsafe { mem.Uninit[Array[U8, 32]]() }
 	// SAFETY: offsets 0, 4, ..., 28 write strictly within the 32-byte stack array `out`.
 	unsafe {
 		let op = out.AsPtr()
@@ -243,7 +268,12 @@ fun ChaChaPolySealSlices(key: Slice[U8], nonce: Slice[U8], pt: Slice[U8], aad: S
 	}
 }
 
-fun ChaChaPolyOpenSlices(key: Slice[U8], nonce: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8]) -> List[U8] ! CryptoError {
+fun ChaChaPolyOpenSlices(
+	key: Slice[U8],
+	nonce: Slice[U8],
+	ciphertextWithTag: Slice[U8],
+	aad: Slice[U8],
+) -> List[U8] ! CryptoError {
 	if key.Len() != 32 {
 		return .Err(CryptoError.New(.InvalidKeyLength, "chacha20-poly1305: key must be 32 bytes"))
 	}
@@ -281,20 +311,37 @@ fun ChaChaPolyOpenSlices(key: Slice[U8], nonce: Slice[U8], ciphertextWithTag: Sl
 
 /// Encrypts and authenticates `plaintext` under RFC 8439 ChaCha20-Poly1305 (32-byte `key`, 12-byte `nonce`).
 /// Returns `ciphertext || tag` where the Poly1305 tag is 16 bytes.
-pub fun ChaCha20Poly1305Seal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun ChaCha20Poly1305Seal(
+	key: List[U8],
+	nonce: List[U8],
+	plaintext: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	ChaChaPolySealSlices(key.AsSlice(), nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 }
 
 /// Verifies the 16-byte Poly1305 tag in constant time and decrypts RFC 8439 ChaCha20-Poly1305 `ciphertextWithTag`.
-pub fun ChaCha20Poly1305Open(key: List[U8], nonce: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun ChaCha20Poly1305Open(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	ChaChaPolyOpenSlices(key.AsSlice(), nonce.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 }
 
 /// Decrypts a ChaCha20-Poly1305 payload produced by `ChaCha20Poly1305SealRandom` (`nonce(12) || ciphertext || tag(16)`).
-pub fun ChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun ChaCha20Poly1305OpenRandom(
+	key: List[U8],
+	nonceAndCiphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	let total = nonceAndCiphertextWithTag.Len()
 	if total < CHACHA20_NONCE_SIZE + POLY1305_TAG_SIZE {
-		return .Err(CryptoError.New(.InvalidFormat, "chacha20-poly1305: sealed random payload shorter than 12-byte nonce + 16-byte tag"))
+		return .Err(CryptoError.New(
+			.InvalidFormat,
+			"chacha20-poly1305: sealed random payload shorter than 12-byte nonce + 16-byte tag",
+		))
 	}
 	let raw = nonceAndCiphertextWithTag.AsSlice()
 	ChaChaPolyOpenSlices(key.AsSlice(), raw[0..CHACHA20_NONCE_SIZE], raw[CHACHA20_NONCE_SIZE..total], aad.AsSlice())
@@ -311,7 +358,12 @@ fun XChaChaNonce12(nonce24: Slice[U8]) -> Array[U8, 12] {
 	out
 }
 
-fun XChaChaPolySealSlices(key: Slice[U8], nonce24: Slice[U8], plaintext: Slice[U8], aad: Slice[U8]) -> List[U8] ! CryptoError {
+fun XChaChaPolySealSlices(
+	key: Slice[U8],
+	nonce24: Slice[U8],
+	plaintext: Slice[U8],
+	aad: Slice[U8],
+) -> List[U8] ! CryptoError {
 	if key.Len() != 32 {
 		return .Err(CryptoError.New(.InvalidKeyLength, "xchacha20-poly1305: key must be 32 bytes"))
 	}
@@ -321,14 +373,16 @@ fun XChaChaPolySealSlices(key: Slice[U8], nonce24: Slice[U8], plaintext: Slice[U
 	let subkey = HChaCha20Arr(key, nonce24[0..16])
 	let chachaNonce = XChaChaNonce12(nonce24)
 	let res = ChaChaPolySealSlices(subkey.AsSlice(), chachaNonce.AsSlice(), plaintext, aad)
-	// SAFETY: `subkey` is a 32-byte local stack array valid for the duration of this call.
-	unsafe {
-		mem.Zero(subkey.AsPtr(), 32)
-	}
+	scrypto.Zeroize(subkey.AsSlice())
 	res
 }
 
-fun XChaChaPolyOpenSlices(key: Slice[U8], nonce24: Slice[U8], ciphertextWithTag: Slice[U8], aad: Slice[U8]) -> List[U8] ! CryptoError {
+fun XChaChaPolyOpenSlices(
+	key: Slice[U8],
+	nonce24: Slice[U8],
+	ciphertextWithTag: Slice[U8],
+	aad: Slice[U8],
+) -> List[U8] ! CryptoError {
 	if key.Len() != 32 {
 		return .Err(CryptoError.New(.InvalidKeyLength, "xchacha20-poly1305: key must be 32 bytes"))
 	}
@@ -338,29 +392,43 @@ fun XChaChaPolyOpenSlices(key: Slice[U8], nonce24: Slice[U8], ciphertextWithTag:
 	let subkey = HChaCha20Arr(key, nonce24[0..16])
 	let chachaNonce = XChaChaNonce12(nonce24)
 	let res = ChaChaPolyOpenSlices(subkey.AsSlice(), chachaNonce.AsSlice(), ciphertextWithTag, aad)
-	// SAFETY: `subkey` is a 32-byte local stack array valid for the duration of this call.
-	unsafe {
-		mem.Zero(subkey.AsPtr(), 32)
-	}
+	scrypto.Zeroize(subkey.AsSlice())
 	res
 }
 
 /// Encrypts and authenticates `plaintext` under XChaCha20-Poly1305 (32-byte `key`, 24-byte `nonce24`).
 /// Returns `ciphertext || tag` where the Poly1305 tag is 16 bytes.
-pub fun XChaCha20Poly1305Seal(key: List[U8], nonce24: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun XChaCha20Poly1305Seal(
+	key: List[U8],
+	nonce24: List[U8],
+	plaintext: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	XChaChaPolySealSlices(key.AsSlice(), nonce24.AsSlice(), plaintext.AsSlice(), aad.AsSlice())
 }
 
 /// Verifies the 16-byte Poly1305 tag in constant time and decrypts XChaCha20-Poly1305 `ciphertextWithTag`.
-pub fun XChaCha20Poly1305Open(key: List[U8], nonce24: List[U8], ciphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun XChaCha20Poly1305Open(
+	key: List[U8],
+	nonce24: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	XChaChaPolyOpenSlices(key.AsSlice(), nonce24.AsSlice(), ciphertextWithTag.AsSlice(), aad.AsSlice())
 }
 
 /// Decrypts an XChaCha20-Poly1305 payload produced by `XChaCha20Poly1305SealRandom` (`nonce(24) || ciphertext || tag(16)`).
-pub fun XChaCha20Poly1305OpenRandom(key: List[U8], nonceAndCiphertextWithTag: List[U8], aad: List[U8]) -> List[U8] ! CryptoError {
+pub fun XChaCha20Poly1305OpenRandom(
+	key: List[U8],
+	nonceAndCiphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! CryptoError {
 	let total = nonceAndCiphertextWithTag.Len()
 	if total < XCHACHA20_NONCE_SIZE + POLY1305_TAG_SIZE {
-		return .Err(CryptoError.New(.InvalidFormat, "xchacha20-poly1305: sealed random payload shorter than 24-byte nonce + 16-byte tag"))
+		return .Err(CryptoError.New(
+			.InvalidFormat,
+			"xchacha20-poly1305: sealed random payload shorter than 24-byte nonce + 16-byte tag",
+		))
 	}
 	let raw = nonceAndCiphertextWithTag.AsSlice()
 	XChaChaPolyOpenSlices(key.AsSlice(), raw[0..XCHACHA20_NONCE_SIZE], raw[XCHACHA20_NONCE_SIZE..total], aad.AsSlice())

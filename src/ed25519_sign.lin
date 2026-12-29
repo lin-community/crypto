@@ -2,6 +2,7 @@
 //! `Ed25519SignFe51` (RFC 8032 §5.1.6) using constant-time 4-bit windowed
 //! fixed-base scalar multiplication. Zero `unsafe`, zero heap allocations.
 
+import core.mem
 import std.crypto as stdcrypto
 
 struct Ge51 {
@@ -124,7 +125,7 @@ fun Ge51ScalarMultBase(scalar: Slice[U8]) -> Ge51 {
 	var byteIdx: I64 = 31
 	for byteIdx >= 0 {
 		let b = scalar[byteIdx] as I64
-		let hi = b >> 4 & 0xF
+		let hi = (b >> 4) & 0xF
 		let lo = b & 0xF
 		if byteIdx != 31 {
 			acc = Ge51Double(Ge51Double(Ge51Double(Ge51Double(acc))))
@@ -163,7 +164,10 @@ fun Ge51Pack(p: Ge51) -> Array[U8, 32] {
 
 // ── Scalar arithmetic mod L (RFC 8032 §5.1) ─────────────────────────────────
 
-const ED51_L: Slice[I64] = [0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10]
+const ED51_L: Slice[I64] = [
+	0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+]
 
 @NoGC
 fun Sc51ModL(xIn: Array[I64, 64]) -> Array[U8, 32] {
@@ -175,7 +179,7 @@ fun Sc51ModL(xIn: Array[I64, 64]) -> Array[U8, 32] {
 		let k = i - 12
 		for j < k {
 			x[j] += carry - 16 * x[i] * ED51_L[j - (i - 32)]
-			carry = x[j] + 128 >> 8
+			carry = (x[j] + 128) >> 8
 			x[j] -= carry << 8
 			j += 1
 		}
@@ -254,7 +258,7 @@ pub fun Ed25519SignFe51(seedOrPrivateKey: Slice[U8], message: Slice[U8]) -> Arra
 	var rh = stdcrypto.Sha512Hasher.New()
 	rh.Update(az.AsSlice()[32..64])
 	rh.Update(message)
-	var r = Sc51Reduce64(rh.Finish())
+	let r = Sc51Reduce64(rh.Finish())
 
 	let rBytes = Ge51Pack(Ge51ScalarMultBase(r.AsSlice()))
 
@@ -282,6 +286,16 @@ pub fun Ed25519SignFe51(seedOrPrivateKey: Slice[U8], message: Slice[U8]) -> Arra
 	let sBytes = Sc51ModL(x)
 	stdcrypto.Zeroize(az.AsSlice())
 	stdcrypto.Zeroize(r.AsSlice())
+	stdcrypto.Zeroize(k.AsSlice())
+	// SAFETY: `x` is a 64-word local stack array containing `r + k*a`; volatile writes prevent DCE.
+	unsafe {
+		let xp = x.AsPtr()
+		var zi: I64 = 0
+		for zi < 64 {
+			mem.VolatileWrite[I64](xp + zi, 0)
+			zi += 1
+		}
+	}
 
 	var sig: Array[U8, 64] = Array.Zero()
 	i = 0

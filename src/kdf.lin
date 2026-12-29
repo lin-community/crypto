@@ -1,6 +1,3 @@
-import core.bits
-import core.mem
-import hmac
 import std.crypto as scrypto
 
 // ============================================================================
@@ -32,12 +29,16 @@ pub fun HmacSha384Bytes(key: List[U8], data: List[U8]) -> List[U8] {
 fun HkdfExtractSha512Arr(salt: Slice[U8], ikm: Slice[U8], is384: Bool) -> Array[U8, 64] {
 	let hashLen = if is384 { 48 } else { 64 }
 	if salt.Len() == 0 {
-		var zeroSalt: Array[U8, 64] = Array.Zero()
-		let base = HmacSha512KeyNew(zeroSalt.AsSlice()[0..hashLen], is384)
-		return HmacSha512Mac(base, ikm)
+		let zeroSalt: Array[U8, 64] = Array.Zero()
+		var base = HmacSha512KeyNew(zeroSalt.AsSlice()[0..hashLen], is384)
+		let prk = HmacSha512Mac(base, ikm)
+		base.Zeroize()
+		return prk
 	}
-	let base = HmacSha512KeyNew(salt, is384)
-	HmacSha512Mac(base, ikm)
+	var base = HmacSha512KeyNew(salt, is384)
+	let prk = HmacSha512Mac(base, ikm)
+	base.Zeroize()
+	prk
 }
 
 /// RFC 5869 HKDF-Extract using HMAC-SHA256 (delegated to `std.crypto.HkdfExtractSha256`).
@@ -61,7 +62,7 @@ pub fun HkdfSha512Extract(salt: List[U8], ikm: List[U8]) -> List[U8] {
 @NoGC
 fun HkdfExpandSha512Into(prk: Slice[U8], info: Slice[U8], length: I64, is384: Bool, out: List[U8]) {
 	let hashLen = if is384 { 48 } else { 64 }
-	let base = HmacSha512KeyNew(prk, is384)
+	var base = HmacSha512KeyNew(prk, is384)
 	var prev: Array[U8, 64] = Array.Zero()
 	var prevLen: I64 = 0
 	let n = (length + hashLen - 1) / hashLen
@@ -81,11 +82,13 @@ fun HkdfExpandSha512Into(prk: Slice[U8], info: Slice[U8], length: I64, is384: Bo
 					written += 1
 					i += 1
 				}
+				scrypto.Zeroize(mac.AsSlice())
 				counter += 1
 			}
-			mem.Zero(prev.AsPtr(), 64)
 		}
 	}
+	scrypto.Zeroize(prev.AsSlice())
+	base.Zeroize()
 }
 
 /// RFC 5869 HKDF-Expand using HMAC-SHA256 (`prk.Len() >= 32`, `0 <= length <= 255 * 32`).
@@ -107,8 +110,10 @@ pub fun HkdfSha256(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 	if length < 0 || length > 255 * 32 {
 		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha256: invalid output length"))
 	}
-	if length == 0 { return .Ok([]) }
-	var prk = scrypto.HkdfExtractSha256(salt.AsSlice(), ikm.AsSlice())
+	if length == 0 {
+		return .Ok([])
+	}
+	let prk = scrypto.HkdfExtractSha256(salt.AsSlice(), ikm.AsSlice())
 	let res = scrypto.HkdfExpandSha256(prk.AsSlice(), info.AsSlice(), length)
 	scrypto.Zeroize(prk.AsSlice())
 	match res {
@@ -136,8 +141,10 @@ pub fun HkdfSha384(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 	if length < 0 || length > 255 * 48 {
 		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha384: invalid output length"))
 	}
-	if length == 0 { return .Ok([]) }
-	var prk = scrypto.HkdfExtractSha384(salt.AsSlice(), ikm.AsSlice())
+	if length == 0 {
+		return .Ok([])
+	}
+	let prk = scrypto.HkdfExtractSha384(salt.AsSlice(), ikm.AsSlice())
 	let res = scrypto.HkdfExpandSha384(prk.AsSlice(), info.AsSlice(), length)
 	scrypto.Zeroize(prk.AsSlice())
 	match res {
@@ -154,7 +161,9 @@ pub fun HkdfSha512Expand(prk: List[U8], info: List[U8], length: I64) -> List[U8]
 	if length < 0 || length > 255 * 64 {
 		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha512: invalid output length"))
 	}
-	if length == 0 { return .Ok([]) }
+	if length == 0 {
+		return .Ok([])
+	}
 	let out = List[U8].WithCapacity(length)
 	// SAFETY: preallocated capacity covers the full length; every byte is written before return.
 	unsafe {
@@ -169,7 +178,9 @@ pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 	if length < 0 || length > 255 * 64 {
 		return .Err(CryptoError.New(.InvalidInput, "hkdf-sha512: invalid output length"))
 	}
-	if length == 0 { return .Ok([]) }
+	if length == 0 {
+		return .Ok([])
+	}
 	let prk = HkdfExtractSha512Arr(salt.AsSlice(), ikm.AsSlice(), false)
 	let out = List[U8].WithCapacity(length)
 	// SAFETY: preallocated capacity covers the full length; every byte is written before return.
@@ -177,12 +188,13 @@ pub fun HkdfSha512(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -
 		out.SetLen(length)
 	}
 	HkdfExpandSha512Into(prk.AsSlice()[0..64], info.AsSlice(), length, false, out)
+	scrypto.Zeroize(prk.AsSlice())
 	.Ok(out)
 }
 
 @NoGC
 fun Pbkdf2Sha256Into(password: Slice[U8], salt: Slice[U8], iterations: I64, keyLen: I64, out: List[U8]) {
-	let base = HmacSha256KeyNew(password)
+	var base = HmacSha256KeyNew(password)
 	let blocks = (keyLen - 1) / 32 + 1
 	var blockBe: Array[U8, 4] = Array.Zero()
 	var u: Array[U8, 32] = Array.Zero()
@@ -195,18 +207,20 @@ fun Pbkdf2Sha256Into(password: Slice[U8], salt: Slice[U8], iterations: I64, keyL
 			let op = out.AsPtr()
 			for blk <= blocks {
 				let v = blk as U32
-				blockBe[0] = (v >> 24 & 0xFF as U32) as U8
-				blockBe[1] = (v >> 16 & 0xFF as U32) as U8
-				blockBe[2] = (v >> 8 & 0xFF as U32) as U8
-				blockBe[3] = (v & 0xFF as U32) as U8
+				blockBe[0] = ((v >> 24) & (0xFF as U32)) as U8
+				blockBe[1] = ((v >> 16) & (0xFF as U32)) as U8
+				blockBe[2] = ((v >> 8) & (0xFF as U32)) as U8
+				blockBe[3] = (v & (0xFF as U32)) as U8
 				let u1 = HmacSha256MacSaltBlock(base, salt, blockBe)
 				u = u1
 				t = u1
+				scrypto.Zeroize(u1.AsSlice())
 				var iter: I64 = 1
 				for iter < iterations {
 					let nextU = HmacSha256Mac(base, u.AsSlice())
-					mem.Zero(u.AsPtr(), 32)
+					scrypto.Zeroize(u.AsSlice())
 					u = nextU
+					scrypto.Zeroize(nextU.AsSlice())
 					var j: I64 = 0
 					for j < 32 {
 						t[j] = t[j] ^ u[j]
@@ -220,12 +234,13 @@ fun Pbkdf2Sha256Into(password: Slice[U8], salt: Slice[U8], iterations: I64, keyL
 					outOff += 1
 					k += 1
 				}
-				mem.Zero(u.AsPtr(), 32)
-				mem.Zero(t.AsPtr(), 32)
+				scrypto.Zeroize(u.AsSlice())
+				scrypto.Zeroize(t.AsSlice())
 				blk += 1
 			}
 		}
 	}
+	base.Zeroize()
 }
 
 /// RFC 8018 PBKDF2-HMAC-SHA256 key derivation (`iterations >= 1`, `0 <= keyLen <= (2^32 - 1) * 32`).
